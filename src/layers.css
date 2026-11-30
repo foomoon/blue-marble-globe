@@ -132,8 +132,9 @@
   opacity: 0.35;
 }
 .layers-cityfilter-value {
-  min-width: 52px;
+  min-width: 92px;
   text-align: right;
+  white-space: nowrap;
   color: var(--guide-muted);
   font: 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
 }

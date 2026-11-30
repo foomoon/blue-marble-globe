@@ -255,6 +255,7 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
   let cityPalette = null; // which base's colours the city dots/labels currently use
   // Which CITY_FILTERS stop is in force (how many cities are shown); remembered in the layer's prefs
   let cityFilterIndex = Math.min(Math.max(prefs[CITY_LAYER]?.filter ?? 0, 0), CITY_FILTERS.length - 1);
+  let cityShownCount = null; // how many cities the current filter shows (null until the layer loads)
   const materialFor = (role) => {
     if (!materials) {
       const c = palette();
@@ -602,9 +603,10 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
     let slider = null;
     let cityRange = null;
     if (filter) {
-      // A size slider: left shows only the ~230 major cities, right shows all ~7,300, by population
+      // A size slider: left shows only the ~230 major cities, right shows all ~7,300, by population.
+      // The readout shows the threshold and how many cities it shows ("100k+ · 3,089").
       const wrap = el("div", "layers-cityfilter");
-      const read = el("span", "layers-cityfilter-value", CITY_FILTERS[cityFilterIndex].label);
+      const read = el("span", "layers-cityfilter-value", cityReadoutText());
       cityRange = Object.assign(document.createElement("input"), {
         type: "range", min: 0, max: CITY_FILTERS.length - 1, step: 1, value: cityFilterIndex,
       });
@@ -614,9 +616,9 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
       cityRange.addEventListener("input", () => {
         cityFilterIndex = Number(cityRange.value);
         set(name, { filter: cityFilterIndex });
-        read.textContent = CITY_FILTERS[cityFilterIndex].label;
         const ds = vectorSources.get(name);
-        if (ds) applyCityFilter(ds);
+        if (ds) applyCityFilter(ds); // recounts and refreshes the readout
+        else refreshCityReadout(); // not loaded yet: at least show the new threshold label
       });
       wrap.append(cityRange, read);
       li.append(wrap);
@@ -732,10 +734,24 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
   // Show only the cities the size slider calls for; every major city stays whatever the setting.
   function applyCityFilter(ds) {
     const f = CITY_FILTERS[cityFilterIndex] ?? CITY_FILTERS[0];
+    let shown = 0;
     for (const e of ds.entities.values) {
       if (e.cityMajor === undefined) continue;
       e.show = cityShown(f, e.cityPop, e.cityMajor);
+      if (e.show) shown++;
     }
+    cityShownCount = shown;
+    refreshCityReadout();
+  }
+
+  // The slider's readout: the size threshold and how many cities it shows, e.g. "100k+ · 3,089"
+  const cityReadoutText = () => {
+    const label = CITY_FILTERS[cityFilterIndex].label;
+    return cityShownCount == null ? label : `${label} · ${cityShownCount.toLocaleString()}`;
+  };
+  function refreshCityReadout() {
+    const read = pop.querySelector(".layers-cityfilter-value");
+    if (read) read.textContent = cityReadoutText();
   }
 
   function restyleVectors() {

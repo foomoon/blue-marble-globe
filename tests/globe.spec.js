@@ -200,23 +200,26 @@ test("cities size slider: defaults to major only, filters more, and is remembere
   const pop = page.getByRole("dialog", { name: "Map layers" });
   const slider = pop.getByLabel("City size filter");
 
-  // Disabled until the layer is on; then it defaults to "Major only"
+  // Disabled until the layer is on; then it defaults to "Major only" and shows how many that is
   await expect(slider).toBeDisabled();
   await pop.getByLabel("Cities").check();
   await expect(slider).toBeEnabled();
   const row = pop.locator(".layers-row", { hasText: "Cities" });
-  await expect(row.locator(".layers-cityfilter-value")).toHaveText("Major only");
+  const readout = row.locator(".layers-cityfilter-value");
+  await expect(readout).toHaveText(/^Major only · [\d,]+$/); // threshold + the count of shown cities
 
-  // Slide all the way to "All" (the last stop); the readout follows
+  // Slide all the way to "All" (the last stop); the readout follows, with a larger count
   await slider.fill(await slider.getAttribute("max"));
-  await expect(row.locator(".layers-cityfilter-value")).toHaveText("All");
+  await expect(readout).toHaveText(/^All · [\d,]+$/);
+  const count = (t) => Number(t.match(/· ([\d,]+)/)[1].replace(/,/g, ""));
+  expect(count(await readout.textContent())).toBeGreaterThan(1000); // "All" shows far more than the majors
 
   // The choice is remembered across a reload
   await page.reload();
   await page.getByRole("button", { name: "Layers" }).click();
   const pop2 = page.getByRole("dialog", { name: "Map layers" });
   await expect(pop2.getByLabel("Cities")).toBeChecked();
-  await expect(pop2.locator(".layers-row", { hasText: "Cities" }).locator(".layers-cityfilter-value")).toHaveText("All");
+  await expect(pop2.locator(".layers-row", { hasText: "Cities" }).locator(".layers-cityfilter-value")).toHaveText(/^All · [\d,]+$/);
 });
 
 test("terrain: tiles decode to real heights; toggle and exaggeration are remembered", async ({ page, request }) => {
