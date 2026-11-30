@@ -148,6 +148,10 @@ The **Layers** button (top right) chooses the base map and switches overlays on 
 - **Coastlines:** Natural Earth, 1:50m, public domain. Off by default, since both base maps already show the coast; it loads the first time you switch it on.
 - **Cities:** Natural Earth, 1:10m, public domain. All ~7,300 populated places, each a labelled dot clamped to the terrain. A **size slider** sets how many show — from just the ~230 **major** cities (every national capital plus the biggest world cities) up to all of them by population, with the major cities always kept so small capitals never drop out. Major cities get a larger dot and label across a region; smaller ones are fainter and only labelled once you zoom in close. Off by default; it loads the first time you switch it on. Each point also carries its `population` and a `major` flag, so a web map reading the GeoJSON from the map server can filter the same way.
 
+<p align="center">
+  <img src="docs/images/globe-cities.jpg" width="80%" alt="Western Europe with every city shown: big cities named, smaller ones as dots that resolve into labels as you zoom in">
+</p>
+
 **Regions:**
 - **Each built Landsat region:** with an opacity slider and **Go** to fly there. A region shows from its minimum zoom inward.
 

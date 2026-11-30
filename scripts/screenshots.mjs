@@ -93,16 +93,24 @@ if (!regionsOnly) {
 // 1. Blue Marble with borders and states
 page = await app({ base: "blue-marble", ...lines }, [-98, 36, 11_000_000]);
 await shot(page, "globe-blue-marble");
+await page.close();
 
-// 2. The Layers menu
+// 2. The Layers menu, with the Cities overlay on so its size slider and live count show
+page = await app({ base: "blue-marble", ...lines, "populated-places": { on: true, filter: 4 } }, [-98, 36, 11_000_000]);
 await page.getByRole("button", { name: "Layers" }).click();
-await page.waitForTimeout(400);
+await page.waitForTimeout(600);
 await shot(page, "layers-menu");
 await page.close();
 
 // 3. Grey with coastlines and borders
 page = await app({ base: "grey", ...lines, coastlines: { on: true } }, [12, 30, 9_000_000]);
 await shot(page, "globe-grey");
+await page.close();
+
+// Cities: Western Europe on Blue Marble, every city on — the density, with importance-ranked
+// labels (big cities named, smaller ones as dots until you zoom in)
+page = await app({ base: "blue-marble", ...lines, "populated-places": { on: true, filter: 6 } }, [10, 48, 4_000_000]);
+await shot(page, "globe-cities");
 await page.close();
 
 // Terrain: the Himalaya on Blue Marble, tilted; and Grey's relief shading from above
