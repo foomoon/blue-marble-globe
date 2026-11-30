@@ -69,8 +69,58 @@ const LINE_COLOURS = {
   },
 };
 
+// Major-city points carry their own colours (dots and labels, not polyline materials): white on
+// imagery, dark on the light-grey land, each with an opposite outline so it reads on either.
+const CITY_COLOURS = {
+  "blue-marble": {
+    dot: Cesium.Color.WHITE,
+    dotOutline: Cesium.Color.fromCssColorString("#0a0e14").withAlpha(0.7),
+    label: Cesium.Color.WHITE,
+    labelOutline: Cesium.Color.fromCssColorString("#0a0e14").withAlpha(0.85),
+  },
+  grey: {
+    dot: Cesium.Color.fromCssColorString("#3c4148"),
+    dotOutline: Cesium.Color.WHITE.withAlpha(0.75),
+    label: Cesium.Color.fromCssColorString("#2b2f35"),
+    labelOutline: Cesium.Color.WHITE.withAlpha(0.85),
+  },
+};
+const CITY_LAYER = "populated-places";
+const CITY_FONT = "600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+// Labels clutter at globe scale, so each one fades with distance: a city's label is sharp when the
+// camera is near and gone when it's far, and the dots stay as reference points (dots never fade).
+// How far out a label survives is ranked by importance, so zooming out leaves only the biggest
+// cities and zooming in brings in progressively smaller ones — instead of a wall of 7,000 names.
+const CITY_LABEL_FADE = new Cesium.NearFarScalar(3.0e6, 1.0, 1.2e7, 0.0); // major cities (capitals + top-ranked)
+// A non-major city's label fades out by this distance, by population; bigger cities survive farther.
+function cityLabelFade(population, major) {
+  if (major) return CITY_LABEL_FADE;
+  const far =
+    population >= 2_000_000 ? 8.0e6 :
+    population >= 1_000_000 ? 5.0e6 :
+    population >= 500_000 ? 3.0e6 :
+    population >= 250_000 ? 2.0e6 :
+    population >= 100_000 ? 1.3e6 :
+    population >= 50_000 ? 9.0e5 : 6.0e5;
+  return new Cesium.NearFarScalar(far * 0.4, 1.0, far, 0.0);
+}
+// How many cities the overlay shows, from the ~230 reference cities up to all ~7,300. A threshold
+// keeps every major city (so small capitals never drop out) and adds everything at or above `min`
+// people. Index into this list is stored in the layer's prefs; 0 (major only) is the default.
+const CITY_FILTERS = [
+  { label: "Major only", major: true },
+  { label: "1M+", min: 1_000_000 },
+  { label: "500k+", min: 500_000 },
+  { label: "250k+", min: 250_000 },
+  { label: "100k+", min: 100_000 },
+  { label: "50k+", min: 50_000 },
+  { label: "All", min: 0 },
+];
+const cityShown = (f, population, major) => (f.major ? major : major || population >= f.min);
+
 // Vector layers shipped with the app (see scripts/fetch_vectors.py and provenance/vectors.json).
-// Listed in this order; drawn bottom to top by `drawOrder`, so state lines sit under country borders.
+// Listed in this order; drawn bottom to top by `drawOrder`, so state lines sit under country
+// borders and the city points sit on top.
 const VECTORS = [
   {
     name: "country-borders",
@@ -96,6 +146,16 @@ const VECTORS = [
     drawOrder: 0,
     defaultOn: false, // both base maps already show the coast; this is for emphasis
     style: () => ({ width: 1, role: "coast" }),
+  },
+  {
+    name: CITY_LAYER,
+    title: "Cities",
+    detail: "Natural Earth · 1:10m · slider sets how many",
+    url: "/vectors/populated-places.geojson",
+    drawOrder: 3, // on top of the lines
+    defaultOn: false, // reference points, shown when wanted
+    points: true, // dots + labels, not polylines
+    filter: true, // a size slider: major cities only, up to all of them
   },
 ];
 // Tiles a build didn't write (empty, or outside a polygon) get this instead of a request that would 404
@@ -201,8 +261,13 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
   const baseLayers = new Map([["blue-marble", baseLayer]]); // name -> ImageryLayer, once loaded
   // One shared material per line role; restyling just changes their colours
   const palette = () => LINE_COLOURS[currentBaseLines()] ?? LINE_COLOURS["blue-marble"];
+  const cityColours = () => CITY_COLOURS[currentBaseLines()] ?? CITY_COLOURS["blue-marble"];
   const currentBaseLines = () => (LINE_COLOURS[currentBase] ? currentBase : "blue-marble");
   let materials = null;
+  let cityPalette = null; // which base's colours the city dots/labels currently use
+  // Which CITY_FILTERS stop is in force (how many cities are shown); remembered in the layer's prefs
+  let cityFilterIndex = Math.min(Math.max(prefs[CITY_LAYER]?.filter ?? 0, 0), CITY_FILTERS.length - 1);
+  let cityShownCount = null; // how many cities the current filter shows (null until the layer loads)
   const materialFor = (role) => {
     if (!materials) {
       const c = palette();
@@ -527,7 +592,7 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
     return li;
   }
 
-  function row({ name, title, detail, region, defaultOn = true }, hasOpacity) {
+  function row({ name, title, detail, region, defaultOn = true, filter = false }, hasOpacity) {
     const li = el("li", "layers-row");
     const id = `layer-${name}`;
     li.innerHTML = `<input type="checkbox" id="${id}"><label for="${id}"><strong></strong><span></span></label>`;
@@ -545,8 +610,31 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
       }
       else apply(name);
       slider && (slider.disabled = !box.checked);
+      cityRange && (cityRange.disabled = !box.checked);
     });
     let slider = null;
+    let cityRange = null;
+    if (filter) {
+      // A size slider: left shows only the ~230 major cities, right shows all ~7,300, by population.
+      // The readout shows the threshold and how many cities it shows ("100k+ · 3,089").
+      const wrap = el("div", "layers-cityfilter");
+      const read = el("span", "layers-cityfilter-value", cityReadoutText());
+      cityRange = Object.assign(document.createElement("input"), {
+        type: "range", min: 0, max: CITY_FILTERS.length - 1, step: 1, value: cityFilterIndex,
+      });
+      cityRange.className = "layers-cityfilter-range";
+      cityRange.setAttribute("aria-label", "City size filter");
+      cityRange.disabled = !box.checked;
+      cityRange.addEventListener("input", () => {
+        cityFilterIndex = Number(cityRange.value);
+        set(name, { filter: cityFilterIndex });
+        const ds = vectorSources.get(name);
+        if (ds) applyCityFilter(ds); // recounts and refreshes the readout
+        else refreshCityReadout(); // not loaded yet: at least show the new threshold label
+      });
+      wrap.append(cityRange, read);
+      li.append(wrap);
+    }
     if (hasOpacity) {
       const fly = el("button", "layers-fly", "Go");
       fly.title = `Fly to ${title}`;
@@ -603,6 +691,7 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
   }
 
   function styleVector(v, ds) {
+    if (v.points) return stylePoints(ds);
     for (const e of ds.entities.values) {
       if (!e.polyline) continue;
       const { width, role } = v.style({ kind: e.properties?.kind?.getValue() });
@@ -614,14 +703,96 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
       e.polyline.clampToGround = true;
     }
   }
+
+  // A populated-places layer: replace GeoJsonDataSource's default pins with a dot and the city's
+  // name. Clamped to the ground so they sit on terrain, and occluded by the globe on the far side.
+  // Dot size and how far the label survives both scale with importance, so bigger cities stand out
+  // and the names come in progressively as you zoom. The size slider (applyCityFilter) decides which
+  // are shown at all.
+  function stylePoints(ds) {
+    const c = cityColours();
+    for (const e of ds.entities.values) {
+      if (!e.position) continue;
+      e.billboard = undefined; // drop the default pin
+      const major = e.properties?.major?.getValue() === 1;
+      const capital = e.properties?.capital?.getValue() === 1;
+      e.cityPop = e.properties?.population?.getValue() ?? 0; // stashed for the filter
+      e.cityMajor = major;
+      const size = capital ? 6 : major ? 5 : e.cityPop >= 1_000_000 ? 4.5 : e.cityPop >= 250_000 ? 4 : 3.5;
+      e.point = new Cesium.PointGraphics({
+        pixelSize: size,
+        color: c.dot,
+        outlineColor: c.dotOutline,
+        outlineWidth: 1,
+        heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+      });
+      e.label = new Cesium.LabelGraphics({
+        text: e.properties?.name?.getValue() ?? "",
+        font: CITY_FONT,
+        fillColor: c.label,
+        outlineColor: c.labelOutline,
+        outlineWidth: 3,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
+        verticalOrigin: Cesium.VerticalOrigin.CENTER,
+        pixelOffset: new Cesium.Cartesian2(major ? 9 : 7, 0),
+        heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+        translucencyByDistance: cityLabelFade(e.cityPop, major),
+      });
+    }
+    cityPalette = currentBaseLines();
+    applyCityFilter(ds);
+  }
+
+  // Show only the cities the size slider calls for; every major city stays whatever the setting.
+  function applyCityFilter(ds) {
+    const f = CITY_FILTERS[cityFilterIndex] ?? CITY_FILTERS[0];
+    let shown = 0;
+    for (const e of ds.entities.values) {
+      if (e.cityMajor === undefined) continue;
+      e.show = cityShown(f, e.cityPop, e.cityMajor);
+      if (e.show) shown++;
+    }
+    cityShownCount = shown;
+    refreshCityReadout();
+  }
+
+  // The slider's readout: the size threshold and how many cities it shows, e.g. "100k+ · 3,089"
+  const cityReadoutText = () => {
+    const label = CITY_FILTERS[cityFilterIndex].label;
+    return cityShownCount == null ? label : `${label} · ${cityShownCount.toLocaleString()}`;
+  };
+  function refreshCityReadout() {
+    const read = pop.querySelector(".layers-cityfilter-value");
+    if (read) read.textContent = cityReadoutText();
+  }
+
   function restyleVectors() {
-    if (!materials || materials.palette === currentBaseLines()) return; // same colours: nothing to do
-    const c = palette();
-    materials.border.color = c.border;
-    materials.disputed.color = c.border;
-    materials.state.color = c.state;
-    materials.coast.color = c.coast;
-    materials.palette = currentBaseLines();
+    const target = currentBaseLines();
+    if (materials && materials.palette !== target) {
+      const c = palette();
+      materials.border.color = c.border;
+      materials.disputed.color = c.border;
+      materials.state.color = c.state;
+      materials.coast.color = c.coast;
+      materials.palette = target;
+    }
+    // City dots and labels carry their own colours, not the shared polyline materials
+    const cities = vectorSources.get(CITY_LAYER);
+    if (cities && cityPalette !== target) {
+      const c = cityColours();
+      for (const e of cities.entities.values) {
+        if (e.point) {
+          e.point.color = c.dot;
+          e.point.outlineColor = c.dotOutline;
+        }
+        if (e.label) {
+          e.label.fillColor = c.label;
+          e.label.outlineColor = c.labelOutline;
+        }
+      }
+      cityPalette = target;
+    }
   }
 
   async function loadVector(v) {

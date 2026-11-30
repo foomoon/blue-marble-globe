@@ -7,7 +7,7 @@ Everything the globe shows is built on your machine from public-domain sources, 
 | **Blue Marble** base map | NASA Blue Marble: Next Generation | `npm run fetch:source` + `npm run build:tiles` | ~2 min download + ~12 min build | ~156 MB (WebP) |
 | **Grey** base map | Natural Earth 1:10m land + lakes | `npm run build:grey` | ~6 min | ~150 MB on disk |
 | **Terrain** | NOAA ETOPO 2022, 15″ | `npm run build:terrain` | ~13 min: 8½ to download, 4 to build | ~830 MB |
-| **Borders, states, coastlines** | Natural Earth 1:50m | `npm run fetch:vectors` | seconds | ~1.8 MB (committed) |
+| **Borders, states, coastlines, cities** | Natural Earth 1:50m (cities 1:10m) | `npm run fetch:vectors` | seconds | ~3 MB (committed) |
 | **Landsat regions** | USGS Landsat 8/9 | Regions panel (admin page) | minutes per region | varies |
 
 Tiles go in `public/tiles/` (gitignored, reproducible). The vector files are small, so they're committed in `public/vectors/`. Times are from an Apple Silicon Mac.
@@ -114,11 +114,12 @@ The build has to take care to *keep* them relative to sea level. ETOPO's files d
 npm run fetch:vectors  # -> public/vectors/*.geojson
 ```
 
-| File | Natural Earth dataset | Lines |
+| File | Natural Earth dataset | Features |
 | --- | --- | --- |
-| `country-borders.geojson` | Admin 0 land boundary lines, 1:50m | 390 (35 disputed, drawn dashed) |
-| `us-states.geojson` | Admin 1 state/province lines, 1:50m, US only | 125 |
-| `coastlines.geojson` | Coastline, 1:50m | 1,428 |
+| `country-borders.geojson` | Admin 0 land boundary lines, 1:50m | 390 lines (35 disputed, drawn dashed) |
+| `us-states.geojson` | Admin 1 state/province lines, 1:50m, US only | 125 lines |
+| `coastlines.geojson` | Coastline, 1:50m | 1,428 lines |
+| `populated-places.geojson` | Populated places, 1:10m, all cities (each with population + a `major` flag) | 7,332 points |
 
 `ogr2ogr` converts each shapefile to compact GeoJSON (coordinates to 4 decimals, about 11 m) and keeps only the fields the globe uses. The script refuses to write a file with empty geometry. `provenance/vectors.json` records each download's checksum, the exact conversion and each output's checksum.
 

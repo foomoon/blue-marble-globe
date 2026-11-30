@@ -8,6 +8,7 @@ provenance/terms/natural-earth-terms-of-use.md):
   country-borders  Admin 0 boundary lines (land), 1:50m, default ("de facto") edition
   us-states        Admin 1 state/province lines, 1:50m, filtered to the United States
   coastlines       Coastline, 1:50m
+  populated-places Cities (points), 1:10m: all ~7,300, each with population and a `major` flag
 
 Writes:
   data/source/naturalearth/<zip>       the unmodified downloads (gitignored)
@@ -36,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = ROOT / "data" / "source" / "naturalearth"
 OUT_DIR = ROOT / "public" / "vectors"
 RECORD = ROOT / "provenance" / "vectors.json"
-BASE = "https://naciscdn.org/naturalearth/50m"  # + /cultural or /physical
+BASE = "https://naciscdn.org/naturalearth"  # + /<resolution>/<category>, e.g. /50m/cultural
 
 LAYERS = [
     {
@@ -69,6 +70,23 @@ LAYERS = [
         "sql": "SELECT GEOMETRY FROM {src}",
         "view": "Coastlines of land masses and islands (lake shores are not included).",
     },
+    {
+        "name": "populated-places",
+        "dataset": "Natural Earth, Populated Places, 1:10m",
+        "category": "cultural",
+        "resolution": "10m",  # the denser set: ~7,300 cities, vs ~1,250 at 1:50m
+        "source": "ne_10m_populated_places",
+        # Every city in the set (POP_MAX > 0 drops the handful with no population). Each point carries
+        # its population (POP_MAX) and a `major` flag — a national capital (ADM0CAP) or one of the
+        # highest-ranked world cities (SCALERANK 0-1), the ~230 reference cities — so a map can show
+        # just the majors, or filter down to any population it likes while keeping the capitals.
+        "sql": """SELECT GEOMETRY, NAME AS name, ADM0NAME AS country,
+                    POP_MAX AS population, ADM0CAP AS capital,
+                    CASE WHEN ADM0CAP = 1 OR SCALERANK <= 1 THEN 1 ELSE 0 END AS major
+                  FROM {src} WHERE POP_MAX > 0""",
+        "view": "Cities as points, each with its population and a major flag (major=1 is a national "
+                "capital or a top-ranked world city; capital=1 is a national capital).",
+    },
 ]
 
 
@@ -88,7 +106,7 @@ def load_records() -> dict:
 def build(layer: dict, previous: dict | None) -> dict:
     src_name = layer["source"]
     zip_path = SRC_DIR / f"{src_name}.zip"
-    url = f"{BASE}/{layer['category']}/{src_name}.zip"
+    url = f"{BASE}/{layer.get('resolution', '50m')}/{layer['category']}/{src_name}.zip"
     headers = {}
     if not zip_path.exists():
         print(f"GET  {url}")
@@ -97,6 +115,10 @@ def build(layer: dict, previous: dict | None) -> dict:
             zip_path.write_bytes(r.read())
             headers = {k.lower(): v for k, v in r.headers.items()}
     digest = sha256(zip_path)
+    # The checksum gate only applies to the file we recorded last time. If a layer's source was
+    # changed (e.g. 50m -> 10m), the recorded sum is for a different file, so record this one fresh.
+    if previous and previous["source"].get("file") != zip_path.name:
+        previous = None
     if previous and previous["source"]["sha256"] != digest:
         sys.exit(f"CHECKSUM MISMATCH for {zip_path.name}\n  recorded {previous['source']['sha256']}\n  actual   {digest}")
     with zipfile.ZipFile(zip_path) as z:
@@ -116,7 +138,7 @@ def build(layer: dict, previous: dict | None) -> dict:
         sys.exit(f"{layer['name']}: {empty} of {len(feats)} features have no geometry; refusing to write it.")
     normalise(out, feats)
 
-    print(f"{layer['name']}: {len(feats)} lines -> {out.relative_to(ROOT)} ({out.stat().st_size / 1e3:.0f} KB), Natural Earth {version}")
+    print(f"{layer['name']}: {len(feats)} features -> {out.relative_to(ROOT)} ({out.stat().st_size / 1e3:.0f} KB), Natural Earth {version}")
     return {
         "dataset": layer["dataset"],
         "publisher": "Natural Earth (naturalearthdata.com), supported by NACIS",

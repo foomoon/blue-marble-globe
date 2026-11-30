@@ -119,6 +119,46 @@
         "bytes": 1256757,
         "sha256": "7b575e30d446b59362151514ca401c7eef87748fbba96cf9dbfe1383128ef315"
       }
+    },
+    "populated-places": {
+      "dataset": "Natural Earth, Populated Places, 1:10m",
+      "publisher": "Natural Earth (naturalearthdata.com), supported by NACIS",
+      "licence": "Public domain. See provenance/terms/natural-earth-terms-of-use.md",
+      "natural_earth_version": "5.1.2",
+      "boundary_view": "Cities as points, each with its population and a major flag (major=1 is a national capital or a top-ranked world city; capital=1 is a national capital).",
+      "source": {
+        "url": "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_populated_places.zip",
+        "file": "ne_10m_populated_places.zip",
+        "bytes": 2811199,
+        "sha256": "cd149186f03d2603e0410da399b980a4357d0ac32d3a2305a49ed3dffcc41d7b",
+        "http_etag": null,
+        "http_last_modified": null,
+        "retrieved_utc": "2026-11-30T00:25:28Z"
+      },
+      "conversion": [
+        "ogr2ogr",
+        "-f",
+        "GeoJSON",
+        "-a_srs",
+        "EPSG:4326",
+        "-lco",
+        "RFC7946=YES",
+        "-lco",
+        "COORDINATE_PRECISION=15",
+        "-dialect",
+        "SQLite",
+        "-sql",
+        "SELECT GEOMETRY, NAME AS name, ADM0NAME AS country, POP_MAX AS population, ADM0CAP AS capital, CASE WHEN ADM0CAP = 1 OR SCALERANK <= 1 THEN 1 ELSE 0 END AS major FROM ne_10m_populated_places WHERE POP_MAX > 0",
+        "public/vectors/populated-places.geojson",
+        "/vsizip/data/source/naturalearth/ne_10m_populated_places.zip/ne_10m_populated_places.shp"
+      ],
+      "post_processing": "coordinates rounded to 4 decimals (round half to even) and written in one fixed layout by scripts/fetch_vectors.py, so the output is the same with any GDAL version",
+      "output": {
+        "path": "public/vectors/populated-places.geojson",
+        "features": 7332,
+        "bytes": 1288706,
+        "sha256": "05ec0ea1d28c5fc4efcca9f476747436fcfeacfe1b9bed3762741140ebb0643e"
+      }
     }
   }
 }

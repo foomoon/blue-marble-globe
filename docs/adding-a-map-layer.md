@@ -3,7 +3,7 @@
 Cesium has three kinds of layer, and this project uses all of them:
 
 - **Imagery layers** are tiles draped over the globe: Blue Marble, Grey and the Landsat regions. Each one is an **imagery provider** (where the tiles are, how they're laid out) wrapped in an **imagery layer** (puts it on the globe).
-- **Vector layers** are lines drawn on top: borders, states and coastlines. Each one is a GeoJSON file loaded as a **data source** of entities.
+- **Vector layers** are drawn on top from GeoJSON: lines for borders, states and coastlines, and points for the cities (a labelled dot each). Each one is a GeoJSON file loaded as a **data source** of entities.
 - **Terrain** is the shape of the ground that the imagery is draped over. The globe has one **terrain provider** at a time.
 
 The viewer setup is in [`src/main.js`](../src/main.js). Base maps, terrain, overlays and regions are in [`src/layers.js`](../src/layers.js), and the terrain decoder in [`src/terrain.js`](../src/terrain.js).
@@ -100,8 +100,9 @@ await viewer.dataSources.add(borders);
 borders.show = false; // switch it off
 ```
 
-- **Draw order:** data sources added later draw on top. `src/layers.js` adds them bottom to top (coastlines, then states, then country borders) and uses `viewer.dataSources.raiseToTop()` when one is switched on later.
+- **Draw order:** data sources added later draw on top. `src/layers.js` adds them bottom to top (coastlines, then states, then country borders, then the city points) and uses `viewer.dataSources.raiseToTop()` when one is switched on later.
 - **Drape lines on terrain:** set `entity.polyline.clampToGround = true`. Otherwise lines are drawn at sea level, and with terrain on, a border along a mountain ridge shows up across the foothills below it.
+- **Point layers:** a GeoJSON point gets a default pin from `GeoJsonDataSource`. The cities layer replaces it with a `point` (a dot) and a `label` (the city's name), both with `heightReference: CLAMP_TO_GROUND` so they sit on the terrain, and the labels use `translucencyByDistance` to fade out when the camera is far, so they don't crowd the whole globe at once (major cities fade later than minor ones). A size slider in the Layers panel filters the points by their `population`/`major` properties by toggling each entity's `show`.
 - **Per-feature styling:** each entity carries its GeoJSON properties. The disputed borders are dashed based on `entity.properties.kind`:
 
   ```js
