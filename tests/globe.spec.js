@@ -85,6 +85,20 @@ test("country borders file holds real line geometry", async ({ request }) => {
   expect(geo.features.some((f) => f.properties.kind === "disputed")).toBe(true);
 });
 
+test("cities file holds real point geometry, with population and a major flag", async ({ request }) => {
+  const geo = await (await request.get("/vectors/populated-places.geojson")).json();
+  expect(geo.features.length).toBeGreaterThan(1000); // the full set, not just the majors
+  expect(geo.features.every((f) => f.geometry?.type === "Point")).toBe(true);
+  expect(geo.features.every((f) => typeof f.properties.name === "string")).toBe(true);
+  expect(geo.features.every((f) => f.properties.population > 0)).toBe(true); // every point is filterable by size
+  const majors = geo.features.filter((f) => f.properties.major === 1);
+  expect(majors.length).toBeGreaterThan(150); // the reference cities, a subset of the whole
+  expect(majors.length).toBeLessThan(geo.features.length);
+  expect(geo.features.some((f) => f.properties.capital === 1)).toBe(true); // national capitals are marked
+  const names = geo.features.map((f) => f.properties.name);
+  for (const city of ["Tokyo", "London", "New York", "Cairo"]) expect(names).toContain(city);
+});
+
 test("fresh clone (no tiles built): falls back to None, explains how to build, no tile 404s", async ({ page }) => {
   await page.route("**/tiles/**", (r) => r.fulfill({ status: 404, body: "not found" }));
   const tileGets = [];
@@ -145,15 +159,19 @@ test("layers control: base maps, terrain, overlays, regions; choices are remembe
   await expect(pop.getByLabel("Country borders")).toBeChecked();
   await expect(pop.getByLabel("US states")).toBeChecked();
   await expect(pop.getByLabel("Coastlines")).not.toBeChecked(); // off by default
+  await expect(pop.getByLabel("Cities")).not.toBeChecked(); // off by default
   // Each built region is listed under Regions (the last list)
   const regionList = pop.locator(".layers-list").last();
   for (const r of regions) await expect(regionList.getByLabel(r.title, { exact: true })).toBeVisible();
-  await expect(pop.locator(".layers-row")).toHaveCount(7 + regions.length); // 3 base maps, terrain, 3 overlays
+  await expect(pop.locator(".layers-row")).toHaveCount(8 + regions.length); // 3 base maps, terrain, 4 overlays
 
-  // Coastlines load only when first switched on
+  // Coastlines and Cities load only when first switched on
   const coast = page.waitForResponse((r) => r.url().endsWith("/vectors/coastlines.geojson") && r.ok());
   await pop.getByLabel("Coastlines").check();
   await coast;
+  const cities = page.waitForResponse((r) => r.url().endsWith("/vectors/populated-places.geojson") && r.ok());
+  await pop.getByLabel("Cities").check();
+  await cities;
 
   // Overlay choices are remembered across a reload
   await pop.getByLabel("US states").uncheck();
@@ -168,11 +186,37 @@ test("layers control: base maps, terrain, overlays, regions; choices are remembe
   const pop2 = page.getByRole("dialog", { name: "Map layers" });
   await expect(pop2.getByLabel("US states")).not.toBeChecked();
   await expect(pop2.getByLabel("Coastlines")).toBeChecked();
+  await expect(pop2.getByLabel("Cities")).toBeChecked();
   if (greyBuilt) await expect(pop2.getByRole("radio", { name: "Grey" })).toBeChecked();
 
   // Clicking elsewhere closes it
   await page.mouse.click(640, 400);
   await expect(pop2).toBeHidden();
+});
+
+test("cities size slider: defaults to major only, filters more, and is remembered", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Layers" }).click();
+  const pop = page.getByRole("dialog", { name: "Map layers" });
+  const slider = pop.getByLabel("City size filter");
+
+  // Disabled until the layer is on; then it defaults to "Major only"
+  await expect(slider).toBeDisabled();
+  await pop.getByLabel("Cities").check();
+  await expect(slider).toBeEnabled();
+  const row = pop.locator(".layers-row", { hasText: "Cities" });
+  await expect(row.locator(".layers-cityfilter-value")).toHaveText("Major only");
+
+  // Slide all the way to "All"; the readout follows
+  await slider.fill("5");
+  await expect(row.locator(".layers-cityfilter-value")).toHaveText("All");
+
+  // The choice is remembered across a reload
+  await page.reload();
+  await page.getByRole("button", { name: "Layers" }).click();
+  const pop2 = page.getByRole("dialog", { name: "Map layers" });
+  await expect(pop2.getByLabel("Cities")).toBeChecked();
+  await expect(pop2.locator(".layers-row", { hasText: "Cities" }).locator(".layers-cityfilter-value")).toHaveText("All");
 });
 
 test("terrain: tiles decode to real heights; toggle and exaggeration are remembered", async ({ page, request }) => {

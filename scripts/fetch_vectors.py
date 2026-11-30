@@ -8,6 +8,7 @@ provenance/terms/natural-earth-terms-of-use.md):
   country-borders  Admin 0 boundary lines (land), 1:50m, default ("de facto") edition
   us-states        Admin 1 state/province lines, 1:50m, filtered to the United States
   coastlines       Coastline, 1:50m
+  populated-places Cities (points), 1:50m: all ~1,250, each with population and a `major` flag
 
 Writes:
   data/source/naturalearth/<zip>       the unmodified downloads (gitignored)
@@ -69,6 +70,22 @@ LAYERS = [
         "sql": "SELECT GEOMETRY FROM {src}",
         "view": "Coastlines of land masses and islands (lake shores are not included).",
     },
+    {
+        "name": "populated-places",
+        "dataset": "Natural Earth, Populated Places, 1:50m",
+        "category": "cultural",
+        "source": "ne_50m_populated_places",
+        # Every city in the set (POP_MAX > 0 drops one place with no population). Each point carries
+        # its population (POP_MAX) and a `major` flag — a national capital (ADM0CAP) or one of the
+        # highest-ranked world cities (SCALERANK 0-1), the ~230 reference cities — so a map can show
+        # just the majors, or filter down to any population it likes while keeping the capitals.
+        "sql": """SELECT GEOMETRY, NAME AS name, ADM0NAME AS country,
+                    POP_MAX AS population, ADM0CAP AS capital,
+                    CASE WHEN ADM0CAP = 1 OR SCALERANK <= 1 THEN 1 ELSE 0 END AS major
+                  FROM {src} WHERE POP_MAX > 0""",
+        "view": "Cities as points, each with its population and a major flag (major=1 is a national "
+                "capital or a top-ranked world city; capital=1 is a national capital).",
+    },
 ]
 
 
@@ -116,7 +133,7 @@ def build(layer: dict, previous: dict | None) -> dict:
         sys.exit(f"{layer['name']}: {empty} of {len(feats)} features have no geometry; refusing to write it.")
     normalise(out, feats)
 
-    print(f"{layer['name']}: {len(feats)} lines -> {out.relative_to(ROOT)} ({out.stat().st_size / 1e3:.0f} KB), Natural Earth {version}")
+    print(f"{layer['name']}: {len(feats)} features -> {out.relative_to(ROOT)} ({out.stat().st_size / 1e3:.0f} KB), Natural Earth {version}")
     return {
         "dataset": layer["dataset"],
         "publisher": "Natural Earth (naturalearthdata.com), supported by NACIS",

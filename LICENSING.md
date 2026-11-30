@@ -79,12 +79,13 @@ The same page asks for credit, and the app gives it on screen: "Landsat imagery 
 
 NASA asks for a citation; the app credits "NASA JPL, NASADEM" while such a region is on. A region's terrain uses NASADEM only where 3DEP has no data, and only if it adds a meaningful share of the land (at least 0.5%), so the credit reflects what's actually there.
 
-## 1c. Grey base map, borders, states and coastlines: Natural Earth
+## 1c. Grey base map, borders, states, coastlines and cities: Natural Earth
 
 The vector layers come from **Natural Earth** at 1:50m (version 5.1.0 unless noted), converted to GeoJSON by `scripts/fetch_vectors.py`:
 - **Country borders:** Admin 0 land boundary lines
 - **US states:** Admin 1 state/province lines, filtered to the United States
 - **Coastlines:** Coastline (Natural Earth hasn't updated this file since version 4.1.0; `provenance/vectors.json` records each file's version)
+- **Cities:** Populated Places as points (all ~1,250), each with its population and a flag marking the major cities (national capitals and the highest-ranked world cities)
 
 For each layer, [`provenance/vectors.json`](provenance/vectors.json) records the download URL, its SHA-256, the conversion command and the output's SHA-256.
 

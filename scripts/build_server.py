@@ -183,7 +183,8 @@ def tiled_layers(base: str) -> list[dict]:
 
 def vector_layers(base: str) -> list[dict]:
     rec = provenance(PROVENANCE / "vectors.json")
-    titles = {"country-borders": "Country borders", "us-states": "US states", "coastlines": "Coastlines"}
+    titles = {"country-borders": "Country borders", "us-states": "US states",
+              "coastlines": "Coastlines", "populated-places": "Cities"}
     out = []
     for name, v in (rec or {}).get("layers", {}).items():
         out.append({
@@ -322,17 +323,23 @@ def vector_thumbnail(layer_id: str, size: int = 128) -> str:
         lat = max(-85.0511, min(85.0511, lat))
         return lon, math.degrees(math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)))
 
-    lines = []
+    lines, points = [], []
     for f in json.loads(path.read_text())["features"]:
         g = f.get("geometry") or {}
+        if g.get("type") == "Point":
+            points.append(merc(*g["coordinates"][:2]))
+            continue
+        if g.get("type") == "MultiPoint":
+            points += [merc(*pt[:2]) for pt in g.get("coordinates") or []]
+            continue
         parts = {"LineString": [g.get("coordinates")], "MultiLineString": g.get("coordinates"),
                  "Polygon": g.get("coordinates"),
                  "MultiPolygon": [r for p in g.get("coordinates") or [] for r in p]}.get(g.get("type"), [])
         lines += [[merc(*pt[:2]) for pt in line] for line in parts if line]
-    if not lines:
+    if not lines and not points:
         return ""
-    xs = [x for line in lines for x, _ in line]
-    ys = [y for line in lines for _, y in line]
+    xs = [x for line in lines for x, _ in line] + [x for x, _ in points]
+    ys = [y for line in lines for _, y in line] + [y for _, y in points]
     x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
     pad = 6
     k = (size - 2 * pad) / max(x1 - x0, y1 - y0)
@@ -347,8 +354,14 @@ def vector_thumbnail(layer_id: str, size: int = 128) -> str:
                 pts.append(pt)
         if len(pts) > 1:
             d.append("M" + "L".join(f"{x:g} {y:g}" for x, y in pts))
+    dots = []
+    for x, y in points:
+        cx = round(((x - x0) * k + ox) * 2) / 2
+        cy = round(((y1 - y) * k + oy) * 2) / 2
+        dots.append(f'<circle cx="{cx:g}" cy="{cy:g}" r="1.1"/>')
     return (f'<svg class="vec" viewBox="0 0 {size} {size}" role="img" aria-label="Preview of {layer_id}">'
-            f'<path d="{"".join(d)}" fill="none" stroke="#e6e9ee" stroke-width=".6" stroke-linejoin="round"/></svg>')
+            f'<path d="{"".join(d)}" fill="none" stroke="#e6e9ee" stroke-width=".6" stroke-linejoin="round"/>'
+            f'<g fill="#e6e9ee">{"".join(dots)}</g></svg>')
 
 
 def globe_link(base: str) -> str:

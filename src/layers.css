@@ -117,6 +117,26 @@
 .layers-opacity:disabled {
   opacity: 0.35;
 }
+.layers-cityfilter {
+  grid-area: opacity;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.layers-cityfilter-range {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--guide-accent);
+}
+.layers-cityfilter-range:disabled {
+  opacity: 0.35;
+}
+.layers-cityfilter-value {
+  min-width: 52px;
+  text-align: right;
+  color: var(--guide-muted);
+  font: 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
 .layers-empty {
   padding: 8px 14px 12px;
   color: var(--guide-muted);
