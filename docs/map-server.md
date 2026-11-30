@@ -62,7 +62,7 @@ A map needs **one base map** underneath, then any overlays on top:
 | Terrain | elevation, for 3D and hillshading | `/tiles/terrain/{z}/{x}/{y}.webp` | 0–8 |
 | A region's terrain | sharper elevation for one area | `/tiles/landsat/<region>/terrain/{z}/{x}/{y}.webp` | per region, e.g. Everest 8–12 |
 | Borders, US states, coastlines | line overlays | `/vectors/<name>.geojson` | any |
-| Cities | point overlay (all ~1,250, each with population + a major flag) | `/vectors/populated-places.geojson` | any |
+| Cities | point overlay (all ~7,300, each with population + a major flag) | `/vectors/populated-places.geojson` | any |
 
 **About zoom.** A layer's top zoom is how much detail its source has, not a limit on the map. Blue Marble is 500 m per pixel, and zoom 8 already shows all of it. You can keep zooming in; the library enlarges the zoom-8 tiles, so they just get softer. Tell it the top zoom (`maximumLevel` in Cesium, `maxNativeZoom` in Leaflet; MapLibre and OpenLayers read it from the TileJSON), or it will ask for tiles that don't exist. For sharp imagery closer in, lay a **Landsat region** (30 m, to zoom 12) over the base map. Build one in the Regions panel and it appears on the server.
 

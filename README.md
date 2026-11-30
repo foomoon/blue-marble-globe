@@ -15,7 +15,7 @@ Blue Marble Globe builds its own map layers from public sources and serves them 
 | **Satellite base map** | NASA Blue Marble: Next Generation | 500 m | 156 MB |
 | **Grey base map** | Natural Earth land and lakes | 1:10m | ~100 MB |
 | **Terrain** | NOAA ETOPO 2022 | ~450 m | 830 MB |
-| **Country borders, US states, coastlines, cities** | Natural Earth | 1:50m, vector | 2 MB |
+| **Country borders, US states, coastlines, cities** | Natural Earth | 1:50m / 1:10m, vector | 3 MB |
 | **High-resolution regions**, wherever you draw them | USGS Landsat 8/9 imagery; USGS 3DEP and NASA NASADEM terrain | 30 m imagery; 10 m (US) or 30 m terrain | a few MB each |
 
 ### Small by design
@@ -146,7 +146,7 @@ The **Layers** button (top right) chooses the base map and switches overlays on 
 - **Country borders:** Natural Earth, 1:50m, public domain. Disputed segments are dashed; see `LICENSING.md` for which boundary view this is.
 - **US states:** Natural Earth, 1:50m, public domain; fainter lines under the country borders.
 - **Coastlines:** Natural Earth, 1:50m, public domain. Off by default, since both base maps already show the coast; it loads the first time you switch it on.
-- **Cities:** Natural Earth, 1:50m, public domain. All ~1,250 populated places, each a labelled dot clamped to the terrain. A **size slider** sets how many show — from just the ~230 **major** cities (every national capital plus the biggest world cities) up to all of them by population, with the major cities always kept so small capitals never drop out. Major cities get a larger dot and label across a region; smaller ones are fainter and only labelled once you zoom in close. Off by default; it loads the first time you switch it on. Each point also carries its `population` and a `major` flag, so a web map reading the GeoJSON from the map server can filter the same way.
+- **Cities:** Natural Earth, 1:10m, public domain. All ~7,300 populated places, each a labelled dot clamped to the terrain. A **size slider** sets how many show — from just the ~230 **major** cities (every national capital plus the biggest world cities) up to all of them by population, with the major cities always kept so small capitals never drop out. Major cities get a larger dot and label across a region; smaller ones are fainter and only labelled once you zoom in close. Off by default; it loads the first time you switch it on. Each point also carries its `population` and a `major` flag, so a web map reading the GeoJSON from the map server can filter the same way.
 
 **Regions:**
 - **Each built Landsat region:** with an opacity slider and **Go** to fly there. A region shows from its minimum zoom inward.
@@ -277,7 +277,7 @@ provenance/sources.json     NASA URLs + SHA-256 of the exact source bytes
 provenance/build.json       GDAL version, commands, and a digest of all tiles
 provenance/terms/           archived copies of the usage terms (NASA, Natural Earth)
 provenance/vectors.json     source, checksums and conversion of each vector layer
-public/vectors/             vector layers: country borders (426 KB), US states (66 KB), coastlines (1.3 MB), cities (220 KB); committed
+public/vectors/             vector layers: country borders (426 KB), US states (66 KB), coastlines (1.3 MB), cities (1.3 MB); committed
 scripts/fetch_vectors.py    fetch + convert Natural Earth vector layers
 scripts/build_grey.py       build the Grey base map tiles (Natural Earth land + lakes)
 scripts/build_terrain.py    build the global terrain tiles (NOAA ETOPO 2022)

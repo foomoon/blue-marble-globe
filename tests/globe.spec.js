@@ -87,7 +87,7 @@ test("country borders file holds real line geometry", async ({ request }) => {
 
 test("cities file holds real point geometry, with population and a major flag", async ({ request }) => {
   const geo = await (await request.get("/vectors/populated-places.geojson")).json();
-  expect(geo.features.length).toBeGreaterThan(1000); // the full set, not just the majors
+  expect(geo.features.length).toBeGreaterThan(5000); // the full 1:10m set, not just the majors
   expect(geo.features.every((f) => f.geometry?.type === "Point")).toBe(true);
   expect(geo.features.every((f) => typeof f.properties.name === "string")).toBe(true);
   expect(geo.features.every((f) => f.properties.population > 0)).toBe(true); // every point is filterable by size
@@ -207,8 +207,8 @@ test("cities size slider: defaults to major only, filters more, and is remembere
   const row = pop.locator(".layers-row", { hasText: "Cities" });
   await expect(row.locator(".layers-cityfilter-value")).toHaveText("Major only");
 
-  // Slide all the way to "All"; the readout follows
-  await slider.fill("5");
+  // Slide all the way to "All" (the last stop); the readout follows
+  await slider.fill(await slider.getAttribute("max"));
   await expect(row.locator(".layers-cityfilter-value")).toHaveText("All");
 
   // The choice is remembered across a reload

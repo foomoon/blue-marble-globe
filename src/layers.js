@@ -92,7 +92,7 @@ const CITY_FONT = "600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', Robot
 // cities (capitals + top-ranked) label across a region; minor ones only once you're zoomed in close.
 const CITY_LABEL_FADE = new Cesium.NearFarScalar(3.0e6, 1.0, 1.2e7, 0.0);
 const CITY_LABEL_FADE_MINOR = new Cesium.NearFarScalar(6.0e5, 1.0, 2.5e6, 0.0);
-// How many cities the overlay shows, from the ~230 reference cities up to all ~1,250. A threshold
+// How many cities the overlay shows, from the ~230 reference cities up to all ~7,300. A threshold
 // keeps every major city (so small capitals never drop out) and adds everything at or above `min`
 // people. Index into this list is stored in the layer's prefs; 0 (major only) is the default.
 const CITY_FILTERS = [
@@ -101,6 +101,7 @@ const CITY_FILTERS = [
   { label: "500k+", min: 500_000 },
   { label: "250k+", min: 250_000 },
   { label: "100k+", min: 100_000 },
+  { label: "50k+", min: 50_000 },
   { label: "All", min: 0 },
 ];
 const cityShown = (f, population, major) => (f.major ? major : major || population >= f.min);
@@ -137,7 +138,7 @@ const VECTORS = [
   {
     name: CITY_LAYER,
     title: "Cities",
-    detail: "Natural Earth · 1:50m · slider sets how many",
+    detail: "Natural Earth · 1:10m · slider sets how many",
     url: "/vectors/populated-places.geojson",
     drawOrder: 3, // on top of the lines
     defaultOn: false, // reference points, shown when wanted
@@ -601,7 +602,7 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
     let slider = null;
     let cityRange = null;
     if (filter) {
-      // A size slider: left shows only the ~230 major cities, right shows all ~1,250, by population
+      // A size slider: left shows only the ~230 major cities, right shows all ~7,300, by population
       const wrap = el("div", "layers-cityfilter");
       const read = el("span", "layers-cityfilter-value", CITY_FILTERS[cityFilterIndex].label);
       cityRange = Object.assign(document.createElement("input"), {

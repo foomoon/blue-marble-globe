@@ -81,11 +81,11 @@ NASA asks for a citation; the app credits "NASA JPL, NASADEM" while such a regio
 
 ## 1c. Grey base map, borders, states, coastlines and cities: Natural Earth
 
-The vector layers come from **Natural Earth** at 1:50m (version 5.1.0 unless noted), converted to GeoJSON by `scripts/fetch_vectors.py`:
+The vector layers come from **Natural Earth** at 1:50m (cities at 1:10m; version 5.1.0 unless noted), converted to GeoJSON by `scripts/fetch_vectors.py`:
 - **Country borders:** Admin 0 land boundary lines
 - **US states:** Admin 1 state/province lines, filtered to the United States
 - **Coastlines:** Coastline (Natural Earth hasn't updated this file since version 4.1.0; `provenance/vectors.json` records each file's version)
-- **Cities:** Populated Places as points (all ~1,250), each with its population and a flag marking the major cities (national capitals and the highest-ranked world cities)
+- **Cities:** Populated Places as points, from the denser 1:10m edition (all ~7,300), each with its population and a flag marking the major cities (national capitals and the highest-ranked world cities)
 
 For each layer, [`provenance/vectors.json`](provenance/vectors.json) records the download URL, its SHA-256, the conversion command and the output's SHA-256.
 
