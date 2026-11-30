@@ -87,11 +87,23 @@ const CITY_COLOURS = {
 };
 const CITY_LAYER = "populated-places";
 const CITY_FONT = "600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
-// Labels clutter at globe scale: fade them out when the camera is far and sharp as it nears a region,
-// so the dots stay as reference points and the names resolve as you zoom in (dots never fade). Major
-// cities (capitals + top-ranked) label across a region; minor ones only once you're zoomed in close.
-const CITY_LABEL_FADE = new Cesium.NearFarScalar(3.0e6, 1.0, 1.2e7, 0.0);
-const CITY_LABEL_FADE_MINOR = new Cesium.NearFarScalar(6.0e5, 1.0, 2.5e6, 0.0);
+// Labels clutter at globe scale, so each one fades with distance: a city's label is sharp when the
+// camera is near and gone when it's far, and the dots stay as reference points (dots never fade).
+// How far out a label survives is ranked by importance, so zooming out leaves only the biggest
+// cities and zooming in brings in progressively smaller ones — instead of a wall of 7,000 names.
+const CITY_LABEL_FADE = new Cesium.NearFarScalar(3.0e6, 1.0, 1.2e7, 0.0); // major cities (capitals + top-ranked)
+// A non-major city's label fades out by this distance, by population; bigger cities survive farther.
+function cityLabelFade(population, major) {
+  if (major) return CITY_LABEL_FADE;
+  const far =
+    population >= 2_000_000 ? 8.0e6 :
+    population >= 1_000_000 ? 5.0e6 :
+    population >= 500_000 ? 3.0e6 :
+    population >= 250_000 ? 2.0e6 :
+    population >= 100_000 ? 1.3e6 :
+    population >= 50_000 ? 9.0e5 : 6.0e5;
+  return new Cesium.NearFarScalar(far * 0.4, 1.0, far, 0.0);
+}
 // How many cities the overlay shows, from the ~230 reference cities up to all ~7,300. A threshold
 // keeps every major city (so small capitals never drop out) and adds everything at or above `min`
 // people. Index into this list is stored in the layer's prefs; 0 (major only) is the default.
@@ -694,9 +706,9 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
 
   // A populated-places layer: replace GeoJsonDataSource's default pins with a dot and the city's
   // name. Clamped to the ground so they sit on terrain, and occluded by the globe on the far side.
-  // Major cities (capitals + top-ranked) get a larger dot and a label visible across a region; the
-  // rest are smaller and only labelled when you're zoomed in close. The size slider (applyCityFilter)
-  // decides which are shown at all.
+  // Dot size and how far the label survives both scale with importance, so bigger cities stand out
+  // and the names come in progressively as you zoom. The size slider (applyCityFilter) decides which
+  // are shown at all.
   function stylePoints(ds) {
     const c = cityColours();
     for (const e of ds.entities.values) {
@@ -706,8 +718,9 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
       const capital = e.properties?.capital?.getValue() === 1;
       e.cityPop = e.properties?.population?.getValue() ?? 0; // stashed for the filter
       e.cityMajor = major;
+      const size = capital ? 6 : major ? 5 : e.cityPop >= 1_000_000 ? 4.5 : e.cityPop >= 250_000 ? 4 : 3.5;
       e.point = new Cesium.PointGraphics({
-        pixelSize: capital ? 6 : major ? 5 : 3.5,
+        pixelSize: size,
         color: c.dot,
         outlineColor: c.dotOutline,
         outlineWidth: 1,
@@ -724,7 +737,7 @@ export function mountLayers(viewer, baseLayer, { blueMarbleProbe } = {}) {
         verticalOrigin: Cesium.VerticalOrigin.CENTER,
         pixelOffset: new Cesium.Cartesian2(major ? 9 : 7, 0),
         heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
-        translucencyByDistance: major ? CITY_LABEL_FADE : CITY_LABEL_FADE_MINOR,
+        translucencyByDistance: cityLabelFade(e.cityPop, major),
       });
     }
     cityPalette = currentBaseLines();
