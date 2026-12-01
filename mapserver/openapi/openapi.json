@@ -1,0 +1,2059 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Blue Marble Globe map server API",
+    "version": "0.1.0",
+    "summary": "HTTP API of the self-hosted map server — public map data, the Regions studio, and the air-gapped importer.",
+    "description": "The map server is a single nginx origin (`compose.yaml` / `mapserver/`). Everything shares\none host; which endpoints exist depends on how the server was started:\n\n- **Map data** (always on): the catalog, TileJSON, raster tiles, provenance and vector\n  layers. Read-only `GET`, usable by any web map (Leaflet, MapLibre, OpenLayers, Cesium,\n  QGIS) or the bundled globe. No API key.\n- **Regions studio** (`MAPSERVER_ADMIN=on`, the builder container `server/admin-api.js`):\n  list/save/delete regions, start and watch Landsat builds, and export built regions as a\n  region pack. Behind the sign-in.\n- **Importer** (`MAPSERVER_ADMIN=import`, the air-gapped container\n  `mapserver/importer/import_server.py`): upload a region pack to add regions to the release\n  being served. Behind the sign-in.\n- **Sign-in** (`/auth/...`): shared by both admin back ends, same files, cookie and rules.\n\nWhen `MAPSERVER_ADMIN=off` the server is serve-only: only the map-data endpoints exist.\n\n**HTTPS** is enforced once a certificate is present; without one the server serves plain HTTP.\n**Security.** nginx runs `auth_request /auth/check` before any `/admin/` or `/api/` request:\nwithout a valid session cookie, API calls get `401`. The back ends additionally refuse any\nrequest whose `Origin` is not this site (`403`), so a page in another tab cannot call them.\n`POST /auth/login` is rate-limited by nginx (`429` on burst).\n"
+  },
+  "servers": [
+    {
+      "url": "__MAPSERVER_ORIGIN__",
+      "description": "This map server (nginx fills in the address each request came in on)."
+    }
+  ],
+  "security": [
+    {
+      "sessionCookie": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Map data",
+      "description": "Public, read-only. The catalog, TileJSON, tiles, provenance and vectors."
+    },
+    {
+      "name": "Sign-in",
+      "description": "Username/password sign-in and the session-cookie check. Shared by both admin back ends."
+    },
+    {
+      "name": "Regions studio",
+      "description": "Builder container only (`MAPSERVER_ADMIN=on`). Manage regions and Landsat builds."
+    },
+    {
+      "name": "Importer",
+      "description": "Air-gapped container only (`MAPSERVER_ADMIN=import`). Add region packs to the release."
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": [
+          "Map data"
+        ],
+        "summary": "Liveness check",
+        "description": "Always `200`. The globe's \"Server\" light checks it, possibly cross-origin.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Alive.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "example": "ok\n"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/catalog.json": {
+      "get": {
+        "tags": [
+          "Map data"
+        ],
+        "summary": "Layer catalog",
+        "description": "Every layer the server offers, with its tile and TileJSON URLs. The globe reads this\nwhen it takes its data from this server (`VITE_MAP_SERVER_URL`). `base_url` and the URLs\nare absolute, rewritten to this origin at start-up.\n",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The catalog.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalog"
+                },
+                "example": {
+                  "name": "Blue Marble Globe map server",
+                  "generated_utc": "2026-11-30T16:17:47Z",
+                  "base_url": "__MAPSERVER_ORIGIN__",
+                  "licensing": "__MAPSERVER_ORIGIN__/licensing",
+                  "layers": [
+                    {
+                      "id": "blue-marble-webp",
+                      "name": "Blue Marble (WebP)",
+                      "kind": "raster",
+                      "format": "webp",
+                      "minzoom": 0,
+                      "maxzoom": 8,
+                      "bounds": [
+                        -180,
+                        -85.0511,
+                        180,
+                        85.0511
+                      ],
+                      "attribution": "NASA Earth Observatory, Blue Marble: Next Generation",
+                      "tiles": "__MAPSERVER_ORIGIN__/tiles/blue-marble-webp/{z}/{x}/{y}.webp",
+                      "tilejson": "__MAPSERVER_ORIGIN__/tiles/blue-marble-webp/tilejson.json",
+                      "provenance": "__MAPSERVER_ORIGIN__/tiles/blue-marble-webp/PROVENANCE.json"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tiles/{layer}/tilejson.json": {
+      "get": {
+        "tags": [
+          "Map data"
+        ],
+        "summary": "TileJSON for a layer",
+        "description": "A TileJSON 3.0.0 document for one layer, e.g. `grey`, `blue-marble-webp`, `terrain`, `landsat/everest`.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "layer",
+            "in": "path",
+            "required": true,
+            "description": "Layer id. May contain slashes (e.g. `landsat/everest`).",
+            "schema": {
+              "type": "string",
+              "example": "grey"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "TileJSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TileJSON"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/tiles/{layer}/{z}/{x}/{y}.{ext}": {
+      "get": {
+        "tags": [
+          "Map data"
+        ],
+        "summary": "A single raster tile (XYZ)",
+        "description": "One map tile in the XYZ scheme. The format depends on the layer: Blue Marble and terrain\nare `webp`, grey is `png`, the satellite base map is `jpg`, Landsat regions are `webp`.\n\nA tile a build skipped on purpose (all ocean, or outside a region) answers **`204 No\nContent`** rather than `404` — web maps read that as \"blank here\". A missing *terrain*\ntile instead answers a flat sea-level tile, because MapLibre terrain needs a real DEM\ntile everywhere.\n",
+        "security": [],
+        "parameters": [
+          {
+            "name": "layer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "blue-marble-webp"
+            },
+            "description": "Layer id; may contain slashes."
+          },
+          {
+            "name": "z",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "x",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "y",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "ext",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "webp",
+                "png",
+                "jpg"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tile image.",
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No tile here by design (ocean, or outside the region) — treat as blank."
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "JavaScript",
+            "label": "Leaflet",
+            "source": "L.tileLayer('/tiles/blue-marble-webp/{z}/{x}/{y}.webp', {\n  attribution: 'NASA Earth Observatory, Blue Marble',\n}).addTo(map);"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "MapLibre (via TileJSON)",
+            "source": "map.addSource('bm', { type: 'raster', url: '/tiles/blue-marble-webp/tilejson.json', tileSize: 256 });\nmap.addLayer({ id: 'bm', type: 'raster', source: 'bm' });"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "MapLibre 3D terrain",
+            "source": "// Terrain tiles are Terrarium-encoded: height_m = R*256 + G + B/256 - 32768\nmap.addSource('dem', { type: 'raster-dem', url: '/tiles/terrain/tilejson.json', tileSize: 256, encoding: 'terrarium' });\nmap.setTerrain({ source: 'dem', exaggeration: 1.5 });\nmap.addLayer({ id: 'hills', type: 'hillshade', source: 'dem' });"
+          }
+        ]
+      }
+    },
+    "/tiles/{layer}/{record}.json": {
+      "get": {
+        "tags": [
+          "Map data"
+        ],
+        "summary": "A layer's provenance or tile list",
+        "description": "Per-layer metadata files: `PROVENANCE.json` (how the layer was built, with source\nrecords), `tiles.json` (the list of tiles it contains), and `index.json` (the list of\nbuilt regions, under `tiles/landsat/`).\n",
+        "security": [],
+        "parameters": [
+          {
+            "name": "layer",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "blue-marble-webp"
+            },
+            "description": "Layer id; may contain slashes."
+          },
+          {
+            "name": "record",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PROVENANCE",
+                "tiles",
+                "index"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "examples": {
+                  "index.json": {
+                    "summary": "tiles/landsat/index.json — built regions",
+                    "value": {
+                      "regions": [
+                        {
+                          "name": "everest",
+                          "title": "Mount Everest",
+                          "bbox": [
+                            86.87716,
+                            27.74999,
+                            87.21799,
+                            28.04424
+                          ],
+                          "zoom": [
+                            8,
+                            12
+                          ],
+                          "url": "/tiles/landsat/everest/{z}/{x}/{y}.webp",
+                          "built_utc": "2026-11-24T01:39:04Z",
+                          "tile_count": 1240
+                        }
+                      ]
+                    }
+                  },
+                  "tiles.json": {
+                    "summary": "a layer's tile list (which tiles exist)",
+                    "value": {
+                      "zoom": [
+                        8,
+                        12
+                      ],
+                      "tiles": {
+                        "8": {
+                          "187": [
+                            121,
+                            122
+                          ]
+                        },
+                        "9": {
+                          "374": [
+                            242,
+                            243
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/vectors/{file}": {
+      "get": {
+        "tags": [
+          "Map data"
+        ],
+        "summary": "A vector layer",
+        "description": "GeoJSON vector layers. `GET` one by filename — these are **static files**, so there is no server-side query: fetch the layer and filter its `features` in the client.\n\n- `country-borders.geojson` — international and disputed boundaries (LineStrings). Each feature's `kind` is `international` or `disputed`.\n- `us-states.geojson` — US state boundaries (LineStrings).\n- `coastlines.geojson` — world coastlines (LineStrings).\n- `populated-places.geojson` — 7,300+ cities (Points). Each carries `population`, `capital` (`0`/`1`) and `major` (`0`/`1`); filter on those to thin the layer by size.\n\nOnly layers that were built are served (others answer `404`); the live list is in [`/catalog.json`](#tag/Map-data). Served with `Cache-Control: no-cache`, so a conditional request gets `304` when the file is unchanged.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "Layer filename.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "country-borders.geojson",
+                "us-states.geojson",
+                "coastlines.geojson",
+                "populated-places.geojson"
+              ],
+              "example": "populated-places.geojson"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The vector layer.",
+            "content": {
+              "application/geo+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureCollection"
+                },
+                "examples": {
+                  "borders": {
+                    "summary": "country-borders.geojson (LineStrings)",
+                    "value": {
+                      "type": "FeatureCollection",
+                      "features": [
+                        {
+                          "type": "Feature",
+                          "geometry": {
+                            "type": "LineString",
+                            "coordinates": [
+                              [
+                                7.59,
+                                47.59
+                              ],
+                              [
+                                7.47,
+                                47.62
+                              ]
+                            ]
+                          },
+                          "properties": {
+                            "name": "France",
+                            "kind": "international",
+                            "natural_earth_class": "International"
+                          }
+                        },
+                        {
+                          "type": "Feature",
+                          "geometry": {
+                            "type": "LineString",
+                            "coordinates": [
+                              [
+                                77,
+                                35.5
+                              ],
+                              [
+                                78,
+                                34.9
+                              ]
+                            ]
+                          },
+                          "properties": {
+                            "name": null,
+                            "kind": "disputed",
+                            "natural_earth_class": "Disputed (please verify)"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "cities": {
+                    "summary": "populated-places.geojson (Points)",
+                    "value": {
+                      "type": "FeatureCollection",
+                      "features": [
+                        {
+                          "type": "Feature",
+                          "geometry": {
+                            "type": "Point",
+                            "coordinates": [
+                              2.3522,
+                              48.8566
+                            ]
+                          },
+                          "properties": {
+                            "name": "Paris",
+                            "country": "France",
+                            "population": 11020000,
+                            "capital": 1,
+                            "major": 1
+                          }
+                        },
+                        {
+                          "type": "Feature",
+                          "geometry": {
+                            "type": "Point",
+                            "coordinates": [
+                              -57.8361,
+                              -34.4698
+                            ]
+                          },
+                          "properties": {
+                            "name": "Colonia del Sacramento",
+                            "country": "Uruguay",
+                            "population": 21714,
+                            "capital": 0,
+                            "major": 0
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified since the client's cached copy."
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl",
+            "source": "curl -O __MAPSERVER_ORIGIN__/vectors/country-borders.geojson"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Leaflet",
+            "source": "// Country borders as lines\nfetch('/vectors/country-borders.geojson')\n  .then((r) => r.json())\n  .then((g) => L.geoJSON(g).addTo(map));"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "MapLibre",
+            "source": "map.addSource('borders', { type: 'geojson', data: '/vectors/country-borders.geojson' });\nmap.addLayer({ id: 'borders', type: 'line', source: 'borders' });"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Cities, major only",
+            "source": "// Thin 7,300 cities down to the big ones (client-side — the files are static)\nconst g = await (await fetch('/vectors/populated-places.geojson')).json();\nconst big = { ...g, features: g.features.filter((f) => f.properties.major === 1) };\nL.geoJSON(big, {\n  pointToLayer: (f, ll) => L.circleMarker(ll, { radius: f.properties.capital ? 5 : 3 }),\n}).addTo(map);"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Cesium",
+            "source": "viewer.dataSources.add(Cesium.GeoJsonDataSource.load('/vectors/coastlines.geojson'));"
+          }
+        ]
+      }
+    },
+    "/licensing": {
+      "get": {
+        "tags": [
+          "Map data"
+        ],
+        "summary": "Licensing notice",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The licensing document.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/notice": {
+      "get": {
+        "tags": [
+          "Map data"
+        ],
+        "summary": "Attribution / NOTICE",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The NOTICE document.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": [
+          "Sign-in"
+        ],
+        "summary": "Sign in",
+        "description": "Checks a username and password and, on success, sets an `HttpOnly`, `SameSite=Strict`\nsession cookie (`mapserver_session`), valid 12 hours (`Secure` over HTTPS). Rate-limited\nby nginx. Every failed attempt waits ~0.7 s and never says which of the two was wrong.\n",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              },
+              "example": {
+                "username": "admin",
+                "password": "your-admin-password"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in. Sets the session cookie.",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`mapserver_session=…; HttpOnly; SameSite=Strict; …`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "user"
+                  ]
+                },
+                "example": {
+                  "user": "admin"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Body was not JSON."
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Wrong username or password."
+          },
+          "403": {
+            "$ref": "#/components/responses/CrossOrigin"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Request too large."
+          },
+          "429": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Too many attempts (nginx rate limit)."
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "No admin login is set up yet (run `npm run server:password`)."
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl (sign in, then call the API)",
+            "source": "# Sign in and keep the session cookie in a jar\ncurl -sc jar.txt -H 'Content-Type: application/json' \\\n  -d '{\"username\":\"admin\",\"password\":\"your-admin-password\"}' \\\n  __MAPSERVER_ORIGIN__/auth/login\n\n# Then send the cookie on admin API calls\ncurl -sb jar.txt __MAPSERVER_ORIGIN__/api/regions"
+          }
+        ]
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "Sign-in"
+        ],
+        "summary": "Sign out",
+        "description": "Clears the session cookie.",
+        "responses": {
+          "200": {
+            "description": "Signed out. Clears the session cookie.",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`mapserver_session=; Max-Age=0; …`"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "signed_out": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "signed_out"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/CrossOrigin"
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": [
+          "Sign-in"
+        ],
+        "summary": "Who am I",
+        "description": "The signed-in username, or `401` if not signed in.",
+        "responses": {
+          "200": {
+            "description": "Signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "user"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/auth/check": {
+      "get": {
+        "tags": [
+          "Sign-in"
+        ],
+        "summary": "Session check (nginx auth_request)",
+        "description": "Internal: nginx calls this on every `/admin/` and `/api/` request. `204` lets the\nrequest through (with an `X-User` header), `401` sends the browser to the sign-in page.\nDocumented for completeness; clients normally rely on the cookie and never call it.\n",
+        "responses": {
+          "204": {
+            "description": "Valid session.",
+            "headers": {
+              "X-User": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The signed-in username."
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session."
+          }
+        }
+      }
+    },
+    "/api/regions": {
+      "get": {
+        "tags": [
+          "Regions studio"
+        ],
+        "summary": "List saved regions",
+        "description": "Every saved region config, each with its `build` info when it has been built (else `null`).",
+        "responses": {
+          "200": {
+            "description": "The regions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "regions": {
+                      "type": "array",
+                      "items": {
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/Region"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "build": {
+                                "oneOf": [
+                                  {
+                                    "$ref": "#/components/schemas/BuildInfo"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "regions"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/CrossOrigin"
+          }
+        }
+      }
+    },
+    "/api/regions/{name}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RegionName"
+        }
+      ],
+      "put": {
+        "tags": [
+          "Regions studio"
+        ],
+        "summary": "Create or replace a region",
+        "description": "Validates and saves `regions/<name>.json`. The `name` in the path wins; a `name` in the\nbody is ignored. On validation failure returns `422` with a list of field errors.\n",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegionInput"
+              },
+              "examples": {
+                "everest": {
+                  "summary": "A bbox region (Mount Everest)",
+                  "value": {
+                    "title": "Mount Everest",
+                    "bbox": [
+                      86.87716,
+                      27.74999,
+                      87.21799,
+                      28.04424
+                    ],
+                    "dates": [
+                      "2023-06-01",
+                      "2024-09-30"
+                    ],
+                    "months": [
+                      6,
+                      7,
+                      8,
+                      9
+                    ],
+                    "max_cloud_percent": 20,
+                    "scenes_per_location": 4,
+                    "zoom": [
+                      8,
+                      12
+                    ],
+                    "terrain": true,
+                    "stretch": [
+                      0,
+                      0.3
+                    ],
+                    "gamma": 1.6
+                  }
+                },
+                "polygon": {
+                  "summary": "A polygon region (bbox is derived from the boundary)",
+                  "value": {
+                    "title": "Guam",
+                    "boundary": [
+                      [
+                        144.6,
+                        13.2
+                      ],
+                      [
+                        145,
+                        13.2
+                      ],
+                      [
+                        145,
+                        13.7
+                      ],
+                      [
+                        144.6,
+                        13.7
+                      ]
+                    ],
+                    "dates": [
+                      "2022-01-01",
+                      "2024-12-31"
+                    ],
+                    "months": [
+                      1,
+                      2,
+                      3,
+                      12
+                    ],
+                    "max_cloud_percent": 30,
+                    "zoom": [
+                      8,
+                      13
+                    ],
+                    "terrain": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "region": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Region"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "build": {
+                              "oneOf": [
+                                {
+                                  "$ref": "#/components/schemas/BuildInfo"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "region"
+                  ]
+                },
+                "example": {
+                  "region": {
+                    "name": "everest",
+                    "title": "Mount Everest",
+                    "bbox": [
+                      86.87716,
+                      27.74999,
+                      87.21799,
+                      28.04424
+                    ],
+                    "dates": [
+                      "2023-06-01",
+                      "2024-09-30"
+                    ],
+                    "months": [
+                      6,
+                      7,
+                      8,
+                      9
+                    ],
+                    "max_cloud_percent": 20,
+                    "scenes_per_location": 4,
+                    "zoom": [
+                      8,
+                      12
+                    ],
+                    "terrain": true,
+                    "stretch": [
+                      0,
+                      0.3
+                    ],
+                    "gamma": 1.6,
+                    "updated_utc": "2026-11-24T01:39:04Z",
+                    "build": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Invalid region name."
+          },
+          "403": {
+            "$ref": "#/components/responses/CrossOrigin"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Config too large (> 10 kB)."
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Expected `application/json`."
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationErrors"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorJSON"
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl (save a region)",
+            "source": "curl -sb jar.txt -X PUT -H 'Content-Type: application/json' \\\n  -d '{\"title\":\"Mount Everest\",\"bbox\":[86.87716,27.74999,87.21799,28.04424],\"dates\":[\"2023-06-01\",\"2024-09-30\"],\"months\":[6,7,8,9],\"max_cloud_percent\":20,\"scenes_per_location\":4,\"zoom\":[8,12],\"terrain\":true,\"stretch\":[0,0.3],\"gamma\":1.6}' \\\n  __MAPSERVER_ORIGIN__/api/regions/everest"
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Regions studio"
+        ],
+        "summary": "Delete a region",
+        "description": "Removes `regions/<name>.json`. Refused while that region is building.",
+        "responses": {
+          "200": {
+            "description": "Deleted (idempotent — also `200` if it was already gone).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "deleted"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/CrossOrigin"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Region is building."
+          }
+        }
+      }
+    },
+    "/api/regions/{name}/build": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RegionName"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Regions studio"
+        ],
+        "summary": "Start building a region",
+        "description": "Starts `scripts/build_region.py` for the saved region, as a child process on the server,\none build at a time. Returns the job to watch via `/api/jobs/{id}/events`.\n",
+        "responses": {
+          "202": {
+            "description": "Build started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "$ref": "#/components/schemas/Job"
+                    }
+                  },
+                  "required": [
+                    "job"
+                  ]
+                },
+                "example": {
+                  "job": {
+                    "id": "a1b2c3d4",
+                    "region": "everest",
+                    "state": "running",
+                    "started": 1733068800000,
+                    "ended": null
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/CrossOrigin"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Save the region before building it."
+          },
+          "409": {
+            "description": "Another region is already building.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "job": {
+                      "$ref": "#/components/schemas/Job"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "job"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Missing `.venv` (see README, Regional Landsat layers)."
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl (start a build)",
+            "source": "curl -sb jar.txt -X POST __MAPSERVER_ORIGIN__/api/regions/everest/build"
+          }
+        ]
+      }
+    },
+    "/api/jobs/current": {
+      "get": {
+        "tags": [
+          "Regions studio"
+        ],
+        "summary": "The current (or most recent) build job",
+        "responses": {
+          "200": {
+            "description": "The job, or `null` if none has run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/Job"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "job"
+                  ]
+                },
+                "example": {
+                  "job": {
+                    "id": "a1b2c3d4",
+                    "region": "everest",
+                    "state": "running",
+                    "started": 1733068800000,
+                    "ended": null
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/events": {
+      "get": {
+        "tags": [
+          "Regions studio"
+        ],
+        "summary": "Build progress (Server-Sent Events)",
+        "description": "A `text/event-stream` of every event so far, then live events until the build ends. Each\n`data:` line is one JSON event (`log`, `stage`, `error`, `end`, …). Reconnect from a\npoint with `?since=<seq>`. The stream ends when the build finishes.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Job id."
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0
+            },
+            "description": "Skip events before this sequence number."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The event stream.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "data: {\"type\":\"start\",\"t\":1733068800.12,\"region\":\"everest\",\"bbox\":[86.87716,27.74999,87.21799,28.04424],\"zoom\":[8,12],\"grid\":[4,4],\"seq\":0}\n\ndata: {\"type\":\"stage\",\"t\":1733068801.0,\"stage\":\"search\",\"status\":\"running\",\"seq\":1}\n\ndata: {\"type\":\"stage\",\"t\":1733068804.3,\"stage\":\"search\",\"status\":\"done\",\"seq\":2}\n\ndata: {\"type\":\"stage\",\"t\":1733068806.0,\"stage\":\"download\",\"status\":\"running\",\"seq\":3}\n\ndata: {\"type\":\"scene\",\"t\":1733068809.5,\"id\":\"LC09_L2SP_140041_20230915\",\"state\":\"loaded\",\"seq\":7}\n\ndata: {\"type\":\"stage\",\"t\":1733068930.0,\"stage\":\"composite\",\"status\":\"done\",\"detail\":\"92% of the area has a clear view\",\"seq\":21}\n\ndata: {\"type\":\"stage\",\"t\":1733068935.0,\"stage\":\"tile\",\"status\":\"running\",\"url\":\"/tiles/landsat/everest/{z}/{x}/{y}.webp\",\"seq\":22}\n\ndata: {\"type\":\"stage\",\"t\":1733069008.0,\"stage\":\"tile\",\"status\":\"done\",\"detail\":\"1,240 tiles, 8.3 MB\",\"seq\":40}\n\ndata: {\"type\":\"done\",\"t\":1733069010.0,\"seconds\":210.3,\"tiles\":1240,\"bytes\":8700000,\"seq\":41}\n\ndata: {\"type\":\"end\",\"state\":\"done\",\"code\":0,\"seq\":42}\n\n"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/CrossOrigin"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "No such job."
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl (follow the stream)",
+            "source": "curl -sb jar.txt -N __MAPSERVER_ORIGIN__/api/jobs/a1b2c3d4/events"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "EventSource",
+            "source": "const es = new EventSource('/api/jobs/a1b2c3d4/events');\nes.onmessage = (e) => {\n  const ev = JSON.parse(e.data);\n  if (ev.type === 'stage') console.log(ev.stage, ev.status, ev.detail ?? '');\n  if (ev.type === 'end') es.close();\n};"
+          }
+        ]
+      }
+    },
+    "/api/jobs/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Regions studio"
+        ],
+        "summary": "Cancel a build",
+        "description": "Stops the build; it cleans up after itself (and is force-killed after 20 s if it does not stop).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Job id."
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Cancellation requested.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "$ref": "#/components/schemas/Job"
+                    }
+                  },
+                  "required": [
+                    "job"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/CrossOrigin"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "No such job."
+          }
+        }
+      }
+    },
+    "/api/export": {
+      "get": {
+        "tags": [
+          "Regions studio"
+        ],
+        "summary": "Export built regions as a region pack",
+        "description": "Streams the named built regions as a single `.tar` region pack (`scripts/region_pack.py`),\nto carry to an air-gapped server and add there with the importer (`POST /api/import`) or\n`add-regions.sh`.\n",
+        "parameters": [
+          {
+            "name": "regions",
+            "in": "query",
+            "required": true,
+            "description": "Comma-separated region names, e.g. `everest,guam`. Each must be built.",
+            "schema": {
+              "type": "string",
+              "example": "everest,guam"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The region pack.",
+            "content": {
+              "application/x-tar": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "`attachment; filename=\"regions-…-<timestamp>.tar\"`"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "No regions named, or an invalid name."
+          },
+          "403": {
+            "$ref": "#/components/responses/CrossOrigin"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "A named region is not built."
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "A named region is building; export when it is done."
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl (download a region pack)",
+            "source": "curl -sb jar.txt '__MAPSERVER_ORIGIN__/api/export?regions=everest,guam' -o regions.tar"
+          }
+        ]
+      }
+    },
+    "/api/import": {
+      "post": {
+        "tags": [
+          "Importer"
+        ],
+        "summary": "Import a region pack",
+        "description": "Air-gapped server only. Uploads a `.tar` region pack (made by `GET /api/export`) and\nadds its regions to the release being served. The whole pack is verified (checksums and\nbuild records) before anything is swapped in. One import runs at a time. Send the file\nas the raw request body with a `Content-Length` (not chunked); nginx and the importer\nallow up to `MAX_UPLOAD_GB` (default 8 GB).\n",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-tar": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Imported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportResult"
+                },
+                "example": {
+                  "added": [
+                    "everest"
+                  ],
+                  "replaced": [
+                    "guam"
+                  ],
+                  "regions": [
+                    "conus",
+                    "everest",
+                    "guam"
+                  ],
+                  "files": 1240,
+                  "bytes": 8700000,
+                  "seconds": 12.4
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/CrossOrigin"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Another import is in progress."
+          },
+          "411": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Send the file with a `Content-Length` (not chunked)."
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Larger than the upload limit; use `add-regions.sh` on the server."
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "The pack is damaged or not a valid region pack."
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorJSON",
+            "description": "Could not write the region."
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Shell",
+            "label": "curl (upload a region pack)",
+            "source": "# On the air-gapped server, after signing in (see /auth/login)\ncurl -sb jar.txt -H 'Content-Type: application/x-tar' \\\n  --data-binary @regions.tar __MAPSERVER_ORIGIN__/api/import"
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "mapserver_session",
+        "description": "Session cookie from `POST /auth/login`. Required for every `/api/...` endpoint."
+      }
+    },
+    "parameters": {
+      "RegionName": {
+        "name": "name",
+        "in": "path",
+        "required": true,
+        "description": "Region name — 1–40 chars, lowercase letters, digits and dashes, starting alphanumeric.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+          "example": "everest"
+        }
+      }
+    },
+    "responses": {
+      "NotFound": {
+        "description": "Not found.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Not signed in.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "CrossOrigin": {
+        "description": "Cross-origin request refused.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ErrorJSON": {
+        "description": "Error.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ValidationErrors": {
+        "description": "The region config failed validation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "errors": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "example": [
+                    "max_cloud_percent: 0–100",
+                    "zoom: [min, max] integers, max ≤ 13 (13 = 15 m pan-sharpened)"
+                  ]
+                }
+              },
+              "required": [
+                "errors"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Credentials": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ]
+      },
+      "RegionInput": {
+        "type": "object",
+        "description": "A region to save. `name` comes from the path. `bbox` is required unless `boundary` is\ngiven, in which case the bbox is derived from the polygon. Fields with defaults may be\nomitted.\n",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Display name; defaults to `name`."
+          },
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "boundary": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 500,
+            "description": "Optional polygon as `[lon, lat]` points. When present, `bbox` is derived from it.",
+            "items": {
+              "$ref": "#/components/schemas/LonLat"
+            }
+          },
+          "dates": {
+            "type": "array",
+            "description": "Date window `[start, end]` as `YYYY-MM-DD`, start ≤ end.",
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "months": {
+            "type": "array",
+            "description": "Months to allow (1–12); at least one.",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            },
+            "minItems": 1
+          },
+          "max_cloud_percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "scenes_per_location": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "default": 4
+          },
+          "zoom": {
+            "type": "array",
+            "description": "`[min, max]` zoom, integers, max ≤ 13 (13 = 15 m pan-sharpened).",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 13
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "terrain": {
+            "type": "boolean",
+            "default": true
+          },
+          "stretch": {
+            "type": "array",
+            "description": "Contrast stretch `[low, high]`.",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "default": [
+              0,
+              0.3
+            ]
+          },
+          "gamma": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 3,
+            "default": 1.6
+          }
+        },
+        "required": [
+          "dates",
+          "months",
+          "max_cloud_percent",
+          "zoom"
+        ]
+      },
+      "Region": {
+        "type": "object",
+        "description": "A saved, normalized region config (`regions/<name>.json`).",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "bbox": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "boundary": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LonLat"
+            }
+          },
+          "dates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          "months": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            }
+          },
+          "max_cloud_percent": {
+            "type": "number"
+          },
+          "scenes_per_location": {
+            "type": "integer"
+          },
+          "zoom": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "terrain": {
+            "type": "boolean"
+          },
+          "stretch": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "gamma": {
+            "type": "number"
+          },
+          "updated_utc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "bbox",
+          "dates",
+          "months",
+          "max_cloud_percent",
+          "scenes_per_location",
+          "zoom",
+          "terrain",
+          "stretch",
+          "gamma",
+          "updated_utc"
+        ]
+      },
+      "BuildInfo": {
+        "type": "object",
+        "description": "Present when a region has been built; from its provenance record.",
+        "properties": {
+          "built_utc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "seconds": {
+            "type": "number",
+            "description": "Wall-clock build time."
+          },
+          "tiles": {
+            "type": "integer",
+            "description": "Imagery tile count."
+          },
+          "bytes": {
+            "type": "integer",
+            "description": "Imagery bytes."
+          },
+          "total_bytes": {
+            "type": "integer",
+            "description": "Imagery + terrain bytes (a region pack's size)."
+          },
+          "scenes": {
+            "type": "integer",
+            "description": "Number of Landsat scenes used."
+          },
+          "url": {
+            "type": "string",
+            "example": "/tiles/landsat/everest/{z}/{x}/{y}.webp"
+          }
+        }
+      },
+      "Job": {
+        "type": "object",
+        "description": "A build job (summary).",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "a1b2c3d4"
+          },
+          "region": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "started": {
+            "type": "integer",
+            "description": "Start time",
+            "milliseconds since the epoch.": null
+          },
+          "ended": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "description": "End time",
+                "milliseconds since the epoch.": null
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "region",
+          "state",
+          "started",
+          "ended"
+        ]
+      },
+      "ImportResult": {
+        "type": "object",
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Regions new to the release."
+          },
+          "replaced": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Regions that were already present and were updated."
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "All region names in the release after the import."
+          },
+          "files": {
+            "type": "integer",
+            "description": "Files in the pack."
+          },
+          "bytes": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pack size in bytes, if recorded."
+          },
+          "seconds": {
+            "type": "number",
+            "description": "Import time",
+            "added by the importer.": null
+          }
+        },
+        "required": [
+          "added",
+          "replaced",
+          "regions",
+          "files",
+          "seconds"
+        ]
+      },
+      "BBox": {
+        "type": "array",
+        "description": "`[west, south, east, north]` in degrees; west < east, south < north, within ±180° / ±85.05°.",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 4,
+        "maxItems": 4,
+        "example": [
+          86.7,
+          27.7,
+          87.2,
+          28.1
+        ]
+      },
+      "LonLat": {
+        "type": "array",
+        "description": "`[lon, lat]`, within ±180° / ±85.05°.",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "Catalog": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "generated_utc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "licensing": {
+            "type": "string"
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogLayer"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "base_url",
+          "layers"
+        ]
+      },
+      "CatalogLayer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "example": "raster"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "webp",
+              "png",
+              "jpg"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "minzoom": {
+            "type": "integer"
+          },
+          "maxzoom": {
+            "type": "integer"
+          },
+          "bounds": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "attribution": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "provenance": {
+            "type": "string"
+          },
+          "tiles": {
+            "type": "string",
+            "example": "{base}/tiles/grey/{z}/{x}/{y}.png"
+          },
+          "tilejson": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "format",
+          "tiles"
+        ]
+      },
+      "TileJSON": {
+        "type": "object",
+        "description": "A TileJSON 3.0.0 document (https://github.com/mapbox/tilejson-spec).",
+        "properties": {
+          "tilejson": {
+            "type": "string",
+            "const": "3.0.0"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "attribution": {
+            "type": "string"
+          },
+          "scheme": {
+            "type": "string",
+            "example": "xyz"
+          },
+          "tiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "minzoom": {
+            "type": "integer"
+          },
+          "maxzoom": {
+            "type": "integer"
+          },
+          "bounds": {
+            "$ref": "#/components/schemas/BBox"
+          },
+          "center": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "format": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "provenance": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tilejson",
+          "tiles"
+        ]
+      },
+      "FeatureCollection": {
+        "type": "object",
+        "description": "A GeoJSON FeatureCollection (RFC 7946). Properties differ per layer — see the examples.",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "FeatureCollection"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "Feature"
+                },
+                "geometry": {
+                  "type": "object",
+                  "description": "A GeoJSON geometry (LineString for boundaries/coastlines, Point for cities)."
+                },
+                "properties": {
+                  "type": "object",
+                  "description": "Layer-specific attributes (e.g. cities: name, country, population, capital, major).",
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "type",
+                "geometry",
+                "properties"
+              ]
+            }
+          }
+        },
+        "required": [
+          "type",
+          "features"
+        ]
+      }
+    }
+  }
+}

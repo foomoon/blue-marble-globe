@@ -115,6 +115,39 @@ test("vector layers, provenance and licensing are served", async ({ request }) =
   expect(await licensing.text()).toBe(readFileSync("LICENSING.md", "utf8"));
 });
 
+test("the API docs page and its OpenAPI spec are served, origin filled in", async ({ request, page }) => {
+  // The spec: machine-readable, CORS, and its server URL is this origin (not the placeholder)
+  const res = await request.get(url("/openapi.json"));
+  expect(res.status()).toBe(200);
+  expect(res.headers()["content-type"]).toContain("application/json");
+  expectCors(res);
+  const spec = await res.json();
+  expect(spec.openapi).toMatch(/^3\./);
+  expect(Object.keys(spec.paths).length).toBeGreaterThan(0);
+  expect(spec.servers[0].url).toBe(new URL(BASE).origin);
+  expect(JSON.stringify(spec)).not.toContain("__MAPSERVER_ORIGIN__");
+
+  // Reached by another name, the spec's server URL follows (like the catalog)
+  const other = await request.get(url("/openapi.json"), { headers: { Host: "maps.lan:8080" } });
+  expect((await other.json()).servers[0].url).toBe(`${new URL(BASE).protocol}//maps.lan:8080`);
+
+  // /openapi and /openapi/openapi.json redirect to the canonical URLs
+  expect((await request.get(url("/openapi"), { maxRedirects: 0 })).headers().location).toBe("/openapi/");
+  expect((await request.get(url("/openapi/openapi.json"), { maxRedirects: 0 })).headers().location).toBe("/openapi.json");
+
+  // The page renders with Redoc, vendored on this server (no external script)
+  const vendor = await request.get(url("/openapi/vendor/redoc.standalone.js"));
+  expect(vendor.status()).toBe(200);
+  expect(vendor.headers()["content-type"]).toMatch(/javascript/);
+  expect(vendor.headers()["cache-control"]).toBe("public, max-age=86400");
+
+  const origins = new Set();
+  page.on("request", (r) => r.url().startsWith("http") && origins.add(new URL(r.url()).origin));
+  await page.goto(url("/openapi/"));
+  await expect(page.locator("h1")).toContainText("Blue Marble Globe map server", { timeout: 30_000 });
+  expect([...origins], "the docs page loads nothing from the internet").toEqual([new URL(BASE).origin]);
+});
+
 test("a page on another origin can load tiles (CORS in a real browser)", async ({ page, request }) => {
   const { layers } = await (await request.get(url("/catalog.json"))).json();
   const raster = layers.find((l) => l.kind === "raster");

@@ -428,6 +428,7 @@ def index_html(catalog: dict) -> str:
     {globe_link(catalog["base_url"])}
     <p class="lede">{len(catalog["layers"])} layers, built {html.escape(catalog["generated_utc"])}.
       Machine-readable: <a href="{html.escape(catalog["base_url"])}/catalog.json">catalog.json</a> ·
+      API: <a href="{html.escape(catalog["base_url"])}/openapi/">/openapi/</a> ·
       licensing: <a href="{html.escape(catalog["base_url"])}/licensing">LICENSING.md</a> ·
       all provenance records: <a href="{html.escape(catalog["base_url"])}/provenance/">/provenance/</a></p>
     <p class="lede">Tiles are Web Mercator XYZ, 256 px. Tiles a layer deliberately doesn't have

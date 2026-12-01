@@ -64,6 +64,7 @@ Once set up (see Quick start), everything is on the map server:
 | **The globe** | http://localhost:8080/globe/ |
 | **Add a high-resolution region** | http://localhost:8080/admin/ (sign in, then **Regions**): see [Higher-resolution regions](#higher-resolution-regions) |
 | **The layers, for other web maps** | http://localhost:8080/: previews, TileJSON, code |
+| **The HTTP API, documented** | http://localhost:8080/openapi/ (OpenAPI spec at `/openapi.json`) |
 
 - **How to build the map data:** [docs/building-the-tiles.md](docs/building-the-tiles.md)
 - **How to add imagery and vector layers in code:** [docs/adding-a-map-layer.md](docs/adding-a-map-layer.md)
