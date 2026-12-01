@@ -13,3 +13,8 @@ This product includes CesiumJS (https://cesium.com/platform/cesiumjs/),
 Copyright 2011-2026 CesiumJS Contributors, licensed under the Apache License 2.0.
 The full licence and third-party notices are in node_modules/cesium/LICENSE.md
 and are copied to dist/cesium/LICENSE.md by the build. Keep them when you redistribute.
+
+The map server's API docs page (/openapi/) includes Redoc (https://github.com/Redocly/redoc),
+Copyright (c) Rebilly, Inc., licensed under the MIT License. The standalone bundle is vendored at
+mapserver/openapi/vendor/redoc.standalone.js, with its licence text in the adjacent
+redoc.standalone.js.LICENSE.txt. Keep that licence text when you redistribute.

@@ -114,6 +114,7 @@ This is the clearest statement of any source here. There are no conditions. NOAA
 | Component | Licence | Notes |
 | --- | --- | --- |
 | [CesiumJS](https://github.com/CesiumGS/cesium) | Apache-2.0 | Keep its `LICENSE.md` with redistributed builds; see [`NOTICE`](NOTICE). `npm run build` copies Cesium's runtime into `dist/cesium/`. |
+| [Redoc](https://github.com/Redocly/redoc) | MIT | Renders the API docs page at `/openapi/`. The standalone bundle is vendored at [`mapserver/openapi/vendor/`](mapserver/openapi/vendor/) with its licence text, and served from this server alone — no CDN. |
 | Vite, vite-plugin-cesium | MIT | Build tools only; not shipped. |
 | GDAL | MIT | Used offline to make the tiles; not shipped. |
 

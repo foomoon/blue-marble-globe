@@ -38,6 +38,7 @@ npm run server:build
 | `/tiles/landsat/<region>/terrain/{z}/{x}/{y}.webp` | A region's own elevation tiles (USGS 3DEP 10 m or NASADEM 30 m) |
 | `/vectors/<name>.geojson` | Borders, US states, coastlines, major cities, unchanged |
 | `/provenance/` | Every build record and archived terms |
+| `/openapi/` | The HTTP API, documented (Redoc). The OpenAPI 3.1 spec itself is at `/openapi.json`. |
 | `/licensing`, `/notice` | `LICENSING.md` and `NOTICE` |
 
 Layer ids are `blue-marble`, `grey`, `landsat/<region>` (for example `landsat/everest`), `terrain` and `landsat/<region>/terrain` for elevation, and `country-borders`, `us-states`, `coastlines`, `populated-places` for the vectors. Only layers you've built appear.

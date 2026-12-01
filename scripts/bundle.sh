@@ -49,7 +49,7 @@ say "Packing the map data"
 # No macOS metadata files in the archive; hard-linked duplicate tiles stay links
 mac=(); [ "$(uname)" = Darwin ] && mac=(--no-mac-metadata)
 COPYFILE_DISABLE=1 tar "${mac[@]}" --exclude .DS_Store -cf "$out/data.tar" \
-  -C mapserver www globe login import -C ../public tiles vectors -C .. provenance LICENSING.md NOTICE
+  -C mapserver www openapi globe login import -C ../public tiles vectors -C .. provenance LICENSING.md NOTICE
 
 cp mapserver/airgap/compose.yaml mapserver/airgap/install.sh mapserver/airgap/README.txt \
    mapserver/airgap/add-regions.sh mapserver/airgap/set-password.sh "$out/"

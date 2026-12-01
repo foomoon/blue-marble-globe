@@ -17,6 +17,7 @@ services:
       MAPSERVER_HTTPS_PORT: ${HTTPS_PORT:-443}
     volumes:
       - ./current/www:/srv/www:ro
+      - ./current/openapi:/srv/openapi:ro   # the API docs page and spec, at /openapi/
       - ./current/globe:/srv/globe:ro
       - ./current/tiles:/srv/tiles:ro
       - ./current/vectors:/srv/vectors:ro

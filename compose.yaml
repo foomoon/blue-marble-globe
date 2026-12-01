@@ -13,6 +13,7 @@ services:
       MAPSERVER_HTTPS_PORT: ${MAPSERVER_HTTPS_PORT:-8443}  # where plain HTTP is redirected
     volumes:
       - ./mapserver/www:/srv/www:ro          # catalog, TileJSON, index (scripts/build_server.py)
+      - ./mapserver/openapi:/srv/openapi:ro  # the API docs page and spec, at /openapi/
       - ./mapserver/globe:/srv/globe:ro      # the globe, at /globe/ (npm run server:globe)
       - ./mapserver/admin:/srv/admin:ro      # the admin page, at /admin/ (npm run server:admin)
       - ./mapserver/login:/srv/login:ro      # its sign-in page, at /login/
