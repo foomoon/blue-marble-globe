@@ -217,6 +217,36 @@ def chunk(args):
     return cx, cy, h.astype(np.float32), written, size_bytes, alg
 
 
+def workers() -> int:
+    """Parallel workers: the machine's cores, capped by the container's CPU and memory limits.
+    os.cpu_count() ignores Docker's cpus/mem limits (a 40-core host still shows 40 inside a
+    4-CPU, 6 GiB container), and 40 workers of ~400 MB each would OOM-kill the build in a loop."""
+    n = os.cpu_count() or 4
+    try:
+        q, p = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if q != "max":
+            n = min(n, max(1, int(q) // int(p)))
+    except (OSError, ValueError):
+        try:
+            q = int(Path("/sys/fs/cgroup/cpu.cfs_quota_us").read_text())
+            if q > 0:
+                p = int(Path("/sys/fs/cgroup/cpu.cfs_period_us").read_text())
+                n = min(n, max(1, q // p))
+        except (OSError, ValueError):
+            pass
+    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            limit = Path(path).read_text().split()[0]
+            if limit != "max":
+                limit = int(limit)
+                if limit < (1 << 60):  # v1 reports ~2**63 when there is no limit
+                    n = min(n, max(1, ((limit >> 20) - 1024) // 400))  # ~400 MB per worker
+            break
+        except (OSError, ValueError, IndexError):
+            continue
+    return n
+
+
 def build(sources: dict) -> dict:
     import numpy as np
     from osgeo import gdal
@@ -236,7 +266,7 @@ def build(sources: dict) -> dict:
     top = np.zeros((k4 * 256, k4 * 256), np.float32)  # zoom 4, mosaicked, for zooms 3 to 0
     tiles, size, algs = [], 0, {}
     jobs = [(vrt, cx, cy) for cy in range(k4) for cx in range(k4)]
-    with mp.get_context("spawn").Pool(os.cpu_count() or 4) as pool:
+    with mp.get_context("spawn").Pool(workers()) as pool:
         for done, (cx, cy, h4, written, b, alg) in enumerate(pool.imap_unordered(chunk, jobs), 1):
             top[cy * 256:(cy + 1) * 256, cx * 256:(cx + 1) * 256] = h4
             tiles += written
@@ -301,7 +331,7 @@ def main() -> None:
         print(f"All {len(files)} files present and verified ({fetch_s:.0f} s).")
         return
 
-    print(f"\nBuilding zoom 0-{MAX_ZOOM} on {os.cpu_count()} processes ...", flush=True)
+    print(f"\nBuilding zoom 0-{MAX_ZOOM} on {workers()} processes ...", flush=True)
     result = build(files)
     output = index_and_digest()
     record = {
@@ -334,7 +364,7 @@ def main() -> None:
         },
         "built_utc": started.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "environment": {"gdal": gdal.__version__, "numpy": numpy.__version__, "python": platform.python_version(),
-                        "platform": platform.platform(), "processes": os.cpu_count()},
+                        "platform": platform.platform(), "processes": workers()},
         "wall_clock_seconds": {"total": round(time.perf_counter() - t_all, 1),
                                "steps": [{"step": "download + verify", "seconds": fetch_s}] + result["timings"]},
         "resampling_squares": result["resampling"],
