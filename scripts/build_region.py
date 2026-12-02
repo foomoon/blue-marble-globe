@@ -178,15 +178,28 @@ def region_area(cfg):
 
 # ---------------------------------------------------------------- catalogue
 
-_token = {"value": None, "at": 0}
+_token = {"value": None, "expires": 0.0, "fetched": 0.0}
+_token_lock = threading.Lock()
+TOKEN_MARGIN = 120  # seconds before its expiry that a token stops being handed out
 
 
-def token():
-    if time.time() - _token["at"] > 1800:
-        with urllib.request.urlopen(urllib.request.Request(TOKEN_URL, headers={"User-Agent": USER_AGENT}), timeout=30) as r:
-            _token["value"] = json.load(r)["token"]
-        _token["at"] = time.time()
-    return _token["value"]
+def token(fresh=False):
+    """The catalogue's access token. Tokens are shared and short-lived: one just handed out can have
+    ten minutes left (it says when it expires, in msft:expiry), so it's replaced shortly before
+    then, not after a fixed time. fresh=True asks again now (after a 403), at most every 10 s."""
+    with _token_lock:
+        now = time.time()
+        due = now > _token["expires"] - TOKEN_MARGIN or fresh
+        if _token["value"] is None or (due and now - _token["fetched"] > 10):
+            with urllib.request.urlopen(urllib.request.Request(TOKEN_URL, headers={"User-Agent": USER_AGENT}), timeout=30) as r:
+                reply = json.load(r)
+            _token["value"] = reply["token"]
+            try:
+                _token["expires"] = dt.datetime.fromisoformat(reply["msft:expiry"].replace("Z", "+00:00")).timestamp()
+            except (KeyError, ValueError):
+                _token["expires"] = now + 600  # no expiry given: ask again in ten minutes
+            _token["fetched"] = now
+        return _token["value"]
 
 
 def signed(href):
@@ -536,7 +549,25 @@ def main():
                     frac[it["id"]] = f
                     out.progress("download", sum(frac.values()), len(chosen))
             out.emit("scene", id=it["id"], state="downloading")
-            rec = fetch_scene(it, grid, work, cb)
+            # A long read can outlive the access token its URLs carry (every request then gets
+            # HTTP 403), so a failed scene is read again from the start with a new token
+            attempts = 3
+            for attempt in range(1, attempts + 1):
+                try:
+                    rec = fetch_scene(it, grid, work, cb)
+                    break
+                except Exception as e:  # noqa: BLE001 - retried, then reported as this scene's failure
+                    if cancelled.is_set() or attempt == attempts:
+                        raise
+                    log(f"retrying scene {it['id']} (attempt {attempt} of {attempts} failed: {str(redact(e))[:200]})")
+                    for kind in ("rgb", "qa"):
+                        (work / f"{it['id']}_{kind}.tif").unlink(missing_ok=True)
+                    try:
+                        gdal.Unlink(f"/vsimem/{it['id']}.vrt")
+                    except RuntimeError:
+                        pass  # it hadn't been made yet
+                    time.sleep(5 * attempt)
+                    token(fresh=True)
             with flock:
                 frac[it["id"]] = 1.0
             out.emit("scene", id=it["id"], state="loaded" if rec else "skipped")
