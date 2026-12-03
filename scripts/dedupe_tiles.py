@@ -21,6 +21,7 @@ import hashlib
 import os
 import shutil
 import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -41,6 +42,20 @@ def disk_bytes(root: Path) -> int:
                 seen.add((st.st_dev, st.st_ino))
                 total += st.st_blocks * 512
     return total
+
+
+def link(src: Path, dst: Path, attempts: int = 5) -> None:
+    """os.link, retried when it reports a source that does exist as missing. Docker Desktop's file
+    sharing on macOS does that now and then (seen on 4.55.0: about one hard link in 500 into the
+    mounted project folder fails with ENOENT, and the same call succeeds straight afterwards)."""
+    for attempt in range(1, attempts + 1):
+        try:
+            os.link(src, dst)
+            return
+        except FileNotFoundError:
+            if attempt == attempts or not src.exists():
+                raise
+            time.sleep(0.05 * attempt)
 
 
 def dedupe(root: Path) -> dict:
@@ -73,7 +88,7 @@ def dedupe(root: Path) -> dict:
                     if (st.st_dev, st.st_ino) == (keep.st_dev, keep.st_ino):
                         continue  # already linked
                     tmp = p.with_name(p.name + ".link")
-                    os.link(lead, tmp)
+                    link(lead, tmp)
                     os.replace(tmp, p)  # atomic: readers see the old or the new file, never neither
                     linked += 1
     unique = len({(p.stat().st_dev, p.stat().st_ino) for v in by_size.values() for p in v})
