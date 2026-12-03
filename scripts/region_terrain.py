@@ -19,6 +19,7 @@ tiles stop, the surface carries on without a step.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import time
@@ -51,11 +52,18 @@ _tokens: dict[str, tuple[float, str]] = {}
 
 
 def signed(href: str, collection: str) -> str:
+    # (expiry, token). Tokens are shared and short-lived: one just handed out can have ten minutes
+    # left (msft:expiry says when), so it's replaced two minutes before then, not after a fixed time
     t = _tokens.get(collection)
-    if not t or time.time() - t[0] > 1800:
+    if not t or time.time() > t[0] - 120:
         req = urllib.request.Request(TOKEN.format(collection), headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=30) as r:
-            t = (time.time(), json.load(r)["token"])
+            reply = json.load(r)
+        try:
+            expires = dt.datetime.fromisoformat(reply["msft:expiry"].replace("Z", "+00:00")).timestamp()
+        except (KeyError, ValueError):
+            expires = time.time() + 600
+        t = (max(expires, time.time() + 135), reply["token"])  # asked again at most every 15 s
         _tokens[collection] = t
     return f"{href}?{t[1]}"
 
