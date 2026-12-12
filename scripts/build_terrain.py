@@ -220,7 +220,9 @@ def chunk(args):
 def workers() -> int:
     """Parallel workers: the machine's cores, capped by the container's CPU and memory limits.
     os.cpu_count() ignores Docker's cpus/mem limits (a 40-core host still shows 40 inside a
-    4-CPU, 6 GiB container), and 40 workers of ~400 MB each would OOM-kill the build in a loop."""
+    4-CPU, 6 GiB container), and 40 workers would OOM-kill the build in a loop. Each worker peaks
+    at 380-650 MB (measured: 12 workers in 6 GiB on cgroup v1), so the budget is 650 MB a worker
+    plus 1 GiB for the parent; budgeting less leaves the build thrashing at its memory limit."""
     n = os.cpu_count() or 4
     try:
         q, p = Path("/sys/fs/cgroup/cpu.max").read_text().split()  # cgroup v2
@@ -243,7 +245,7 @@ def workers() -> int:
             if limit != "max":
                 limit = int(limit)
                 if limit < (1 << 60):  # v1 reports ~2**63 when there is no limit
-                    n = min(n, max(1, ((limit >> 20) - 1024) // 400))  # ~400 MB per worker
+                    n = min(n, max(1, ((limit >> 20) - 1024) // 650))  # ~650 MB per worker
             break
         except (OSError, ValueError, IndexError):
             continue
