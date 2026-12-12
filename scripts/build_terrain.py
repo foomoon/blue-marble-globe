@@ -223,17 +223,20 @@ def workers() -> int:
     4-CPU, 6 GiB container), and 40 workers of ~400 MB each would OOM-kill the build in a loop."""
     n = os.cpu_count() or 4
     try:
-        q, p = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        q, p = Path("/sys/fs/cgroup/cpu.max").read_text().split()  # cgroup v2
         if q != "max":
             n = min(n, max(1, int(q) // int(p)))
     except (OSError, ValueError):
-        try:
-            q = int(Path("/sys/fs/cgroup/cpu.cfs_quota_us").read_text())
-            if q > 0:
-                p = int(Path("/sys/fs/cgroup/cpu.cfs_period_us").read_text())
-                n = min(n, max(1, q // p))
-        except (OSError, ValueError):
-            pass
+        # cgroup v1 (Docker Desktop on WSL2, older Linux hosts): the files sit in the cpu
+        # controller's own folder, mounted as cpu/ or cpu,cpuacct/
+        for d in ("/sys/fs/cgroup/cpu", "/sys/fs/cgroup/cpu,cpuacct"):
+            try:
+                q = int(Path(d, "cpu.cfs_quota_us").read_text())
+                if q > 0:
+                    n = min(n, max(1, q // int(Path(d, "cpu.cfs_period_us").read_text())))
+                break
+            except (OSError, ValueError):
+                continue
     for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
         try:
             limit = Path(path).read_text().split()[0]

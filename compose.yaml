@@ -32,7 +32,8 @@ services:
     image: blue-marble-globe/builder
     init: true                                 # reaps build processes, passes signals on
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}" # files it writes belong to you, not root
-    cpus: ${BUILDER_CPUS:-4}                   # so a build can't starve the map server
+    cpu_shares: 256                            # every core when idle, but the map server wins under load
+    cpus: ${BUILDER_CPUS:-0}                   # optional hard cap; 0 = none
     mem_limit: ${BUILDER_MEMORY:-6g}
     volumes:
       - ./server:/project/server:ro
