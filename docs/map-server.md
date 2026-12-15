@@ -197,7 +197,7 @@ How it's protected:
 - **Sessions** are a signed cookie (HttpOnly, SameSite=Strict, and Secure behind HTTPS). nginx asks the builder to check it (`auth_request`) on every request to `/admin/` and `/api/`: pages without a valid session go to the sign-in page, API calls get 401.
 - **Guessing** is slowed: each wrong password waits about a second, and nginx allows 10 attempts a minute per address (then 429).
 
-Builds run in the **builder** container (`mapserver/builder/Dockerfile`): GDAL, Python, numpy and Node, with the region build scripts and the Regions API (`server/admin-api.js`) mounted from the project. nginx passes `/api/` and `/auth/` to it, the first only with a signed-in session; it's not reachable any other way. It writes regions, tiles, provenance and the catalog into the project, owned by you; it's limited to 4 CPUs and 6 GB of memory by default (`BUILDER_CPUS`, `BUILDER_MEMORY`). If it's stopped, the map server carries on serving; only the admin page's API stops answering.
+Builds run in the **builder** container (`mapserver/builder/Dockerfile`): GDAL, Python, numpy and Node, with the region build scripts and the Regions API (`server/admin-api.js`) mounted from the project. nginx passes `/api/` and `/auth/` to it, the first only with a signed-in session; it's not reachable any other way. It writes regions, tiles, provenance and the catalog into the project, owned by you; it uses every CPU Docker has at a low priority, so the map server comes first under load, and 6 GB of memory (`BUILDER_MEMORY`); `BUILDER_CPUS` sets a hard CPU cap. If it's stopped, the map server carries on serving; only the admin page's API stops answering.
 
 ## 5. Running it beyond your machine
 

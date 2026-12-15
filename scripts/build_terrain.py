@@ -220,27 +220,32 @@ def chunk(args):
 def workers() -> int:
     """Parallel workers: the machine's cores, capped by the container's CPU and memory limits.
     os.cpu_count() ignores Docker's cpus/mem limits (a 40-core host still shows 40 inside a
-    4-CPU, 6 GiB container), and 40 workers of ~400 MB each would OOM-kill the build in a loop."""
+    4-CPU, 6 GiB container), and 40 workers would OOM-kill the build in a loop. Each worker peaks
+    at 380-650 MB (measured: 12 workers in 6 GiB on cgroup v1), so the budget is 650 MB a worker
+    plus 1 GiB for the parent; budgeting less leaves the build thrashing at its memory limit."""
     n = os.cpu_count() or 4
     try:
-        q, p = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        q, p = Path("/sys/fs/cgroup/cpu.max").read_text().split()  # cgroup v2
         if q != "max":
             n = min(n, max(1, int(q) // int(p)))
     except (OSError, ValueError):
-        try:
-            q = int(Path("/sys/fs/cgroup/cpu.cfs_quota_us").read_text())
-            if q > 0:
-                p = int(Path("/sys/fs/cgroup/cpu.cfs_period_us").read_text())
-                n = min(n, max(1, q // p))
-        except (OSError, ValueError):
-            pass
+        # cgroup v1 (Docker Desktop on WSL2, older Linux hosts): the files sit in the cpu
+        # controller's own folder, mounted as cpu/ or cpu,cpuacct/
+        for d in ("/sys/fs/cgroup/cpu", "/sys/fs/cgroup/cpu,cpuacct"):
+            try:
+                q = int(Path(d, "cpu.cfs_quota_us").read_text())
+                if q > 0:
+                    n = min(n, max(1, q // int(Path(d, "cpu.cfs_period_us").read_text())))
+                break
+            except (OSError, ValueError):
+                continue
     for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
         try:
             limit = Path(path).read_text().split()[0]
             if limit != "max":
                 limit = int(limit)
                 if limit < (1 << 60):  # v1 reports ~2**63 when there is no limit
-                    n = min(n, max(1, ((limit >> 20) - 1024) // 400))  # ~400 MB per worker
+                    n = min(n, max(1, ((limit >> 20) - 1024) // 650))  # ~650 MB per worker
             break
         except (OSError, ValueError, IndexError):
             continue

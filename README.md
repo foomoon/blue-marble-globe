@@ -93,7 +93,7 @@ Then open http://localhost:8080/globe/.
 | `terrain` | global terrain: downloads NOAA ETOPO (5.2 GB), builds the tiles | ~8½ min download, ~4 min build; ~900 MB on disk |
 | `catalog` | the map server's catalog | a second |
 
-Times are from this project's own build records, on an Apple-silicon Mac with a fast connection (NASA served ~25 MB/s): download time depends on your connection (8.5 GB is ~11 min at 100 Mbit/s). In the builder container on macOS, building runs slower than natively (Grey: 9 min instead of 6) because of its 4-CPU cap and Docker's slow writes to the project folder; on a Linux host it's about the native speed.
+Times are from this project's own build records, on an Apple-silicon Mac with a fast connection (NASA served ~25 MB/s): download time depends on your connection (8.5 GB is ~11 min at 100 Mbit/s). In the builder container on macOS, building runs slower than natively (Grey: 9 min instead of 6) because of Docker's slow writes to the project folder; on a Linux host it's about the native speed.
 
 `npm run maps -- --list` shows what's built; `--only grey` (or `--only tiles,terrain`) runs particular steps; `--force` rebuilds. The downloads stay in `data/source/`, so a rebuild doesn't fetch them again. **[docs/building-the-tiles.md](docs/building-the-tiles.md)** explains every step, and is also the Guide's "Build the map data" tab.
 
@@ -348,7 +348,7 @@ npm run server:up         # builds the globe, the admin page and both images, th
 
 - **nginx stays the only way in.** It serves maps and the globe publicly, and lets `/admin/` and `/api/` through only with a signed-in session (a 12-hour cookie; **Sign out** in the Regions panel ends it). The builder isn't published on any port.
 - **The builder writes only the data folders** (regions, tiles, provenance, scratch space and the catalog), as you, not root. nginx keeps read-only access to everything.
-- **Builds can't starve the map server:** the builder is capped at 4 CPUs and 6 GB of memory (`BUILDER_CPUS`, `BUILDER_MEMORY` to change).
+- **Builds can't starve the map server:** the builder uses every CPU Docker has, but at a low priority (`cpu_shares`), so the map server wins when both are busy. Memory is capped at 6 GB (`BUILDER_MEMORY`); `BUILDER_CPUS` adds a hard CPU cap if you want one.
 - **Finished regions appear straight away** on the globe, the admin page, the home page and the catalog.
 - **Images:** builder about 820 MB, map server about 90 MB. A machine that only serves maps can run just the map server.
 
